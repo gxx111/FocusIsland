@@ -7,7 +7,7 @@ import {
 import IslandArt from './IslandArt.vue'
 import Island from './Island.vue'
 import Preferences from './Preferences.vue'
-import { clock, display, remaining, summarize } from './model'
+import { breakdown, clock, display, remaining, summarize } from './model'
 import { strings } from './strings'
 import type { Category, Choice, Desktop, Period, Settings, Snapshot } from './model'
 
@@ -47,7 +47,7 @@ const exported = ref(false)
 const hidden = ref(false)
 const icons = { focus: Focus, break: Coffee, other: Ellipsis }
 const dateFormatter = computed(() => new Intl.DateTimeFormat(language.value, {month:'short',day:'numeric',weekday:'short'}))
-const stats = computed(() => summarize(data.value?.rows ?? []))
+const stats = computed(() => data.value?.today ? breakdown(data.value.today) : summarize(data.value?.rows ?? []))
 const ranked = computed(() => (data.value?.rows ?? [])
   .filter(row => filter.value === 'all' || row.category === filter.value)
   .sort((a,b) => b.seconds - a.seconds || a.name.localeCompare(b.name)))
@@ -67,6 +67,7 @@ let resizeTimer = 0
 const subscriptions: (()=>void)[] = []
 
 async function refresh() {
+  if (hidden.value) return
   const id = ++request
   if (!api) { failure.value = text.value.disconnected; return }
   try {
@@ -98,8 +99,9 @@ async function run(action: () => Promise<void>) {
 async function layout(small: boolean, top = false) {
   if (!api) return
   await api.Layout(small, top)
+  now.value = new Date()
   compact.value = small
-  if (!small) await refresh()
+  if (!small || !busy.value) await refresh()
 }
 function exportData() {
   run(async () => {
@@ -166,6 +168,16 @@ function escape(e: KeyboardEvent) {
   if (editing.value) editing.value = false
   else if (!compact.value) layout(true, true)
 }
+const needsClock = computed(() => !hidden.value && (!compact.value || data.value?.running || !data.value?.tray || !!failure.value))
+function scheduleClock() {
+  clearInterval(timer)
+  if (!needsClock.value) return
+  timer = window.setInterval(() => {
+    now.value = new Date()
+    if (!busy.value && (loaded.value!==currentKey.value || data.value?.running || !data.value?.tray || failure.value)) refresh()
+  }, 1000)
+}
+watch(needsClock,scheduleClock)
 onMounted(() => {
   if (window.runtime) {
     const on = window.runtime.EventsOn
@@ -173,14 +185,14 @@ onMounted(() => {
       now.value = new Date()
       hidden.value = false
       layout(false)
-    }), on('hidden', () => { hidden.value = true }))
+    }), on('hidden', () => {
+      hidden.value = true
+      request++
+      clearTimeout(resizeTimer)
+    }))
   }
   refresh()
-  timer = window.setInterval(() => {
-    if (hidden.value) return
-    now.value = new Date()
-    if (!busy.value && (loaded.value!==currentKey.value || data.value?.running || !data.value?.tray || failure.value || now.value.getSeconds() === 0)) refresh()
-  }, 1000)
+  scheduleClock()
   window.addEventListener('resize', fit)
   window.screen.orientation?.addEventListener('change', fit)
   window.addEventListener('keydown',escape)

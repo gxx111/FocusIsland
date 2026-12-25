@@ -24,6 +24,7 @@ type App struct {
 	ctx         context.Context
 	store       *tracker
 	done        chan struct{}
+	sampler     *time.Ticker
 	icons       map[string]string
 	tray        *trayMenu
 	windowClass string
@@ -53,6 +54,8 @@ func desktopOptions(dir, class string) (*App, *options.App) {
 		Frameless: true, AlwaysOnTop: true, BackgroundColour: options.NewRGBA(0, 0, 0, 0),
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows: &windows.Options{WebviewIsTransparent: true, WindowIsTranslucent: true,
+			// The small 2D scene needs no GPU surfaces in the persistent WebView.
+			WebviewGpuIsDisabled:              true,
 			DisableFramelessWindowDecorations: true, DisablePinchZoom: true,
 			WebviewUserDataPath: filepath.Join(dir, "webview"), WindowClassName: class},
 		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "6f7854ef-102e-4945-a62b-94587c853ed7",
@@ -72,7 +75,6 @@ func desktopOptions(dir, class string) (*App, *options.App) {
 				log.Print(err)
 				return
 			}
-			go app.sample()
 		},
 		OnShutdown: func(ctx context.Context) {
 			close(app.done)
@@ -89,13 +91,12 @@ func desktopOptions(dir, class string) (*App, *options.App) {
 }
 
 func (a *App) sample() {
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
+	defer a.sampler.Stop()
 	for {
 		select {
 		case <-a.done:
 			return
-		case <-ticker.C:
+		case <-a.sampler.C:
 			a.mu.Lock()
 			select {
 			case <-a.done:
@@ -152,8 +153,23 @@ func (a *App) setRunningLocked(on bool) error {
 		return errStorage
 	}
 	err := a.store.setRunning(on, time.Now())
+	a.syncSampler()
 	a.refreshTray()
 	return err
+}
+
+// Called with a.mu held. Keep one sampler, with no timer wakeups while paused.
+func (a *App) syncSampler() {
+	if !a.store.running {
+		if a.sampler != nil {
+			a.sampler.Stop()
+		}
+	} else if a.sampler == nil {
+		a.sampler = time.NewTicker(time.Second)
+		go a.sample()
+	} else {
+		a.sampler.Reset(time.Second)
+	}
 }
 
 func (a *App) Save(s Settings) error {
@@ -182,6 +198,7 @@ func (a *App) Clear() error {
 	}
 	clear(a.icons)
 	err := a.store.clear()
+	a.syncSampler()
 	a.refreshTray()
 	return err
 }

@@ -30,6 +30,19 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
       return () => delete window.handlers[name]
     } }
     window.startup = false
+    window.snapshots = 0
+    const set = window.setInterval.bind(window)
+    const clear = window.clearInterval.bind(window)
+    window.intervals = new Map()
+    window.setInterval = (fn,ms,...args) => {
+      const id = set(fn,ms,...args)
+      window.intervals.set(id,ms)
+      return id
+    }
+    window.clearInterval = id => {
+      window.intervals.delete(id)
+      clear(id)
+    }
     window.writes = 0
     window.go = { main: { App: {
       async SavePostcard(image) { window.postcard = image; return true },
@@ -43,6 +56,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
       async Export(period) { window.exported = period; return !window.cancelExport },
       async Icon() { return '' },
       async Snapshot(period) {
+        window.snapshots++
         window.lastPeriod = period
         const visible = rows.map(r => ({
           ...r, category: settings.categories[r.name] ?? r.category,
@@ -50,7 +64,8 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
         })).filter(r => r.category !== 'ignore')
         const lifetime = {focus:0,break:0,other:0}
         visible.forEach(row => { lifetime[row.category]+=row.seconds })
-        return { settings: structuredClone(settings), tray:true, running, rows: period==='live' ? [] : visible,
+        return { settings: structuredClone(settings), tray:true, running, rows: ['live','island'].includes(period) ? [] : visible,
+          today: period==='island' ? lifetime : undefined,
           lifetime: period==='island' ? lifetime : undefined,
           state: running ? 'active' : 'paused', warning: false,
           current: running ? rows[0] : { name:'', category:'other', seconds:0 } }
@@ -84,6 +99,15 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await page.getByText('还需活跃 15 分钟').waitFor()
   await capture('initial')
   const island = page.locator('.land canvas')
+  const intervals = () => page.evaluate(()=>Array.from(window.intervals.values()).sort((a,b)=>a-b))
+  const beforeHide = await page.evaluate(()=>window.snapshots)
+  await button('隐藏到托盘').click()
+  await page.evaluate(()=>window.handlers.refresh())
+  assert.deepEqual(await intervals(),[])
+  assert.equal(await page.evaluate(()=>window.snapshots),beforeHide)
+  await page.evaluate(()=>window.handlers.restore())
+  await page.waitForFunction(n=>window.snapshots>n,beforeHide)
+  assert.deepEqual(await intervals(),[180,1000])
   const frame = await island.evaluate(c=>c.toDataURL())
   await page.waitForFunction(f=>document.querySelector('.land canvas').toDataURL()!==f,frame)
   assert.ok(await island.evaluate(c => new Set(new Uint32Array(c.getContext('2d').getImageData(0,0,216,108).data.buffer)).size>90))
@@ -101,6 +125,15 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await page.waitForFunction(() => window.lastPeriod === 'live')
   await page.setViewportSize({width:364,height:56})
   await capture('compact')
+  await button('暂停记录').click()
+  await button('开始记录').waitFor()
+  assert.deepEqual(await intervals(),[])
+  await page.evaluate(async ()=>{
+    await window.go.main.App.SetRunning(true)
+    await window.handlers.refresh()
+  })
+  await button('暂停记录').waitFor()
+  assert.deepEqual(await intervals(),[1000])
   await button('展开专注岛').click()
   await page.setViewportSize({width:430,height:584})
   await button('暂停记录').click()
@@ -126,6 +159,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await page.getByText('CSV 已保存').waitFor({state:'hidden'})
   await button('隐藏到托盘').click()
   await page.waitForFunction(() => window.hiddenToTray)
+  assert.deepEqual(await intervals(),[])
   await page.evaluate(() => window.handlers.restore())
   await button('今日').click()
   await page.getByLabel('Chrome 分类').selectOption('focus')

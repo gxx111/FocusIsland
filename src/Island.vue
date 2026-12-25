@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Award, Check, CloudRain, Heart, LockKeyhole, MapPin, Sparkles, Sun, X, Download } from '@lucide/vue'
-import { clock, summarize, type Snapshot, type Desktop } from './model'
+import { breakdown, clock, type Snapshot, type Desktop } from './model'
 import { growth, persona, skyAt } from './island'
 import { drawScene, type Mood, type Scene } from './scene'
 import { strings } from './strings'
@@ -10,7 +10,7 @@ const props = defineProps<{ data:Snapshot; now:Date; api:Desktop; hidden:boolean
 const lang = computed(()=>props.data.settings.language)
 const en = computed(()=>lang.value==='en')
 const labels = computed(()=>strings[lang.value].labels)
-const totals = computed(()=>summarize(props.data.rows))
+const totals = computed(()=>breakdown(props.data.today ?? {focus:0,other:0,break:0}))
 const progress = computed(()=>growth(props.data.lifetime ?? {focus:0,other:0,break:0}))
 const count = computed(()=>progress.value.badges.filter(b=>b.unlocked).length)
 const next = computed(()=>progress.value.next)

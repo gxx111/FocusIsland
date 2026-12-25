@@ -13,6 +13,7 @@ export type Settings = {
 }
 export type Usage = { name: string; category: Category; seconds: number }
 export type Snapshot = {
+  today?: Record<Category,number>
   lifetime?: Record<Category,number>
   tray: boolean
   settings: Settings
@@ -70,11 +71,12 @@ export function remaining(now: Date, leave: string) {
 
 export function summarize(rows: Usage[]) {
   const amounts = { focus: 0, break: 0, other: 0 }
-  let total = 0
-  for (const row of rows) {
-    amounts[row.category] += row.seconds
-    total += row.seconds
-  }
+  for (const row of rows) amounts[row.category] += row.seconds
+  return breakdown(amounts)
+}
+
+export function breakdown(amounts: Record<Category,number>) {
+  const total = amounts.focus + amounts.break + amounts.other
   let offset = 0
   const segments = categories.map(id => {
     const fraction = total ? amounts[id] / total : 0

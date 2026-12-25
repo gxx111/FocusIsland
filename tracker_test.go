@@ -142,35 +142,40 @@ func TestIslandUsesHistoryOnce(t *testing.T) {
 	now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.Local)
 	check(t, tr.setRunning(true, now.Add(-2*time.Second)))
 	tr.tick(now.Add(-time.Second), "code", "active")
+	yesterday, err := tr.snapshot(now.Add(-time.Second), "island")
+	check(t, err)
+	if *yesterday.Today != (Totals{Focus: 1}) {
+		t.Fatal(yesterday)
+	}
 	tr.tick(now, "steam", "active")
 	first, err := tr.snapshot(now, "island")
 	check(t, err)
-	if len(first.Rows) != 1 || first.Rows[0].Name != "steam" || *first.Lifetime != (Totals{Focus: 1, Break: 1}) {
+	if len(first.Rows) != 0 || *first.Today != (Totals{Break: 1}) || *first.Lifetime != (Totals{Focus: 1, Break: 1}) {
 		t.Fatal(first)
 	}
 	tr.tick(now.Add(time.Second), "code", "active")
 	check(t, tr.flush())
-	if first.Lifetime.Focus != 1 {
+	if first.Lifetime.Focus != 1 || first.Today.Focus != 0 {
 		t.Fatal("snapshot changed after return")
 	}
-	ensure := func(expected Totals) {
+	ensure := func(expected, today Totals) {
 		t.Helper()
-		got, err := tr.islandTotals()
+		got, err := tr.snapshot(now, "island")
 		check(t, err)
-		if *got != expected {
-			t.Fatalf("got %+v, expected %+v", got, expected)
+		if *got.Lifetime != expected || *got.Today != today {
+			t.Fatalf("got lifetime %+v, today %+v", got.Lifetime, got.Today)
 		}
 	}
-	ensure(Totals{Focus: 2, Break: 1})
+	ensure(Totals{Focus: 2, Break: 1}, Totals{Focus: 1, Break: 1})
 	tr.close()
 	tr, err = openTracker(path)
 	check(t, err)
 	defer tr.close()
-	ensure(Totals{Focus: 2, Break: 1})
+	ensure(Totals{Focus: 2, Break: 1}, Totals{Focus: 1, Break: 1})
 	s := tr.settings
 	s.Categories = map[string]string{"code": "ignore", "steam": "other"}
 	check(t, tr.save(s))
-	ensure(Totals{Other: 1})
+	ensure(Totals{Other: 1}, Totals{Other: 1})
 	check(t, tr.clear())
-	ensure(Totals{})
+	ensure(Totals{}, Totals{})
 }

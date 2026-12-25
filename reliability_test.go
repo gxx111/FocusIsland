@@ -119,7 +119,7 @@ func BenchmarkIslandHistory(b *testing.B) {
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
-	if _, err := tr.islandTotals(); err != nil {
+	if _, err := tr.islandTotals(now.Format(time.DateOnly)); err != nil {
 		b.Fatal(err)
 	}
 	for _, period := range []string{"live", "island", "uncached"} {
@@ -127,7 +127,7 @@ func BenchmarkIslandHistory(b *testing.B) {
 			for b.Loop() {
 				query := period
 				if period == "uncached" {
-					tr.lifetime = nil
+					tr.island = nil
 					query = "island"
 				}
 				if _, err := tr.snapshot(now, query); err != nil {

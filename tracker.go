@@ -31,6 +31,7 @@ type Usage struct {
 
 type Snapshot struct {
 	Lifetime *Totals  `json:"lifetime,omitempty"`
+	Today    *Totals  `json:"today,omitempty"`
 	Tray     bool     `json:"tray"`
 	Settings Settings `json:"settings"`
 	Rows     []Usage  `json:"rows"`
@@ -59,6 +60,18 @@ func (s *Totals) add(category string, seconds int) {
 
 type key struct{ day, name string }
 
+type islandCache struct {
+	day        string
+	all, today Totals
+}
+
+func (c *islandCache) add(day, category string, seconds int) {
+	c.all.add(category, seconds)
+	if day == c.day {
+		c.today.add(category, seconds)
+	}
+}
+
 type tracker struct {
 	db             *sql.DB
 	settings       Settings
@@ -69,7 +82,7 @@ type tracker struct {
 	pending        map[key]int
 	unsaved        int
 	writeErr       error
-	lifetime       *Totals
+	island         *islandCache
 }
 
 func openTracker(path string) (*tracker, error) {
@@ -139,7 +152,7 @@ func (t *tracker) save(s Settings) error {
 		return errStorage
 	}
 	t.settings = s
-	t.lifetime = nil
+	t.island = nil
 	if s.category(t.current) == "ignore" {
 		t.current = ""
 		t.state = "ignored"
@@ -181,9 +194,10 @@ func (t *tracker) tick(now time.Time, name, state string) {
 	if name == "" || gap > 2*time.Second || gap < 500*time.Millisecond {
 		return
 	}
-	t.pending[key{now.Format(time.DateOnly), name}]++
-	if t.lifetime != nil {
-		t.lifetime.add(t.settings.category(name), 1)
+	day := now.Format(time.DateOnly)
+	t.pending[key{day, name}]++
+	if t.island != nil {
+		t.island.add(day, t.settings.category(name), 1)
 	}
 	t.unsaved++
 	t.streak++
@@ -227,34 +241,36 @@ func dateRange(now time.Time, period string) (string, string, error) {
 	return start.Format(time.DateOnly), now.Format(time.DateOnly), nil
 }
 
-// Aggregate history once per classification change. Pending seconds are counted
+// Rebuild on a date or classification change. Pending seconds are counted
 // when observed, never when flushed. Return a copy before releasing App.mu.
-func (t *tracker) islandTotals() (*Totals, error) {
-	if t.lifetime == nil {
-		rows, err := t.db.Query("SELECT name,SUM(seconds) FROM usage GROUP BY name")
+func (t *tracker) islandTotals(day string) (islandCache, error) {
+	if t.island == nil || t.island.day != day {
+		rows, err := t.db.Query(`SELECT name,SUM(seconds),SUM(CASE WHEN day=? THEN seconds ELSE 0 END)
+			FROM usage GROUP BY name`, day)
 		if err != nil {
-			return nil, errStorage
+			return islandCache{}, errStorage
 		}
 		defer rows.Close()
-		var sum Totals
+		sum := islandCache{day: day}
 		for rows.Next() {
 			var name string
-			var seconds int
-			if rows.Scan(&name, &seconds) != nil {
-				return nil, errStorage
+			var seconds, today int
+			if rows.Scan(&name, &seconds, &today) != nil {
+				return islandCache{}, errStorage
 			}
-			sum.add(t.settings.category(name), seconds)
+			category := t.settings.category(name)
+			sum.all.add(category, seconds)
+			sum.today.add(category, today)
 		}
 		if rows.Err() != nil {
-			return nil, errStorage
+			return islandCache{}, errStorage
 		}
 		for k, n := range t.pending {
-			sum.add(t.settings.category(k.name), n)
+			sum.add(k.day, t.settings.category(k.name), n)
 		}
-		t.lifetime = &sum
+		t.island = &sum
 	}
-	copy := *t.lifetime
-	return &copy, nil
+	return *t.island, nil
 }
 
 func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
@@ -264,12 +280,13 @@ func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
 		return result, nil
 	}
 	if period == "island" {
-		totals, err := t.islandTotals()
+		totals, err := t.islandTotals(now.Format(time.DateOnly))
 		if err != nil {
 			return result, err
 		}
-		result.Lifetime = totals
-		period = "day"
+		result.Lifetime = &totals.all
+		result.Today = &totals.today
+		return result, nil
 	}
 	from, to, err := dateRange(now, period)
 	if err != nil {
@@ -311,7 +328,7 @@ func (t *tracker) clear() error {
 	}
 	clear(t.pending)
 	t.unsaved = 0
-	t.lifetime = nil
+	t.island = nil
 	return t.setRunning(false, time.Now())
 }
 

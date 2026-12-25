@@ -1,6 +1,6 @@
 # FocusIsland · 专注岛
 
-上班养岛，下班看海。FocusIsland 是一款 Windows 桌面应用计时器，收起时显示当前应用、分类和连续使用时间，展开后能看小岛成长、查用时、保存今日明信片。**0.2.6 交互预览版，像素场景为程序绘制的预览，尚未正式发布。**
+上班养岛，下班看海。FocusIsland 是一款 Windows 桌面应用计时器，收起时显示当前应用、分类和连续使用时间，展开后能看小岛成长、查用时、保存今日明信片。**0.2.7 桌面预览版，像素场景为程序绘制的预览，尚未正式发布。**
 
 ## 我的岛
 
@@ -41,11 +41,11 @@ npm run package
 `npm run verify` 构建内嵌资源，运行 Go 和前端逻辑测试、`go vet`。`npm run test:ui` 需要已构建的 `dist/` 和 Edge，使用模拟桌面接口，不读写真实统计。`npm run package` 产生以下文件并输出 SHA-256：
 
 ```text
-build/release/0.2.6/Mestor_T_FocusIsland.exe
-build/release/0.2.6/Mestor_T_FocusIsland-Portable.zip
-build/release/0.2.6/SHA256SUMS.txt
+build/release/0.2.7/Mestor_T_FocusIsland.exe
+build/release/0.2.7/Mestor_T_FocusIsland-Portable.zip
+build/release/0.2.7/SHA256SUMS.txt
 ```
 
 `npm run debug` 构建保留调试符号的 `Mestor_T_FocusIsland_Debug.exe`。在交互式 Windows 桌面完成 verify 后，可额外运行 `.\build\Mestor_T_FocusIsland.test.exe -test.run=TestNativeDesktop -desktop-smoke=5s -test.timeout=30s`。它使用独立的 `build/smoke` 数据目录，检查默认暂停、托盘、隐藏和恢复。发布前仍需在实际 Windows 设备验证多屏混合缩放、登录启动、锁屏、系统休眠和长时间运行。当前本地构建未做代码签名。
 
-详细说明：[产品与路线图](docs/PRODUCT.md) · [小岛成长规则](docs/ISLAND.md) · [隐私](PRIVACY.md) · [开发约定](AGENTS.md)
+详细说明：[产品与路线图](docs/PRODUCT.md) · [小岛成长规则](docs/ISLAND.md) · [性能实测与待验收项](docs/RELIABILITY.md) · [隐私](PRIVACY.md) · [开发约定](AGENTS.md)

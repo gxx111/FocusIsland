@@ -9,13 +9,17 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
+	wailsruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -185,11 +189,85 @@ func TestPostcardValidation(t *testing.T) {
 }
 
 var smoke = flag.Duration("desktop-smoke", 0, "show an isolated desktop window before exercising the tray")
+var profileSeconds = flag.Int("profile-seconds", 0, "sample each desktop state for this many seconds")
+var hardware = flag.Bool("hardware", false, "compare hardware acceleration in the isolated desktop")
+var cycles = flag.Int("restore-cycles", 0, "exercise additional compact, hide and restore cycles")
+
+func measureDesktop(t *testing.T, state string) bool {
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-File", "scripts/measure.ps1",
+		strconv.Itoa(os.Getpid()), strconv.Itoa(*profileSeconds))
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	out, err := cmd.CombinedOutput()
+	t.Logf("%s: %s", state, out)
+	if err != nil {
+		t.Errorf("measurement failed: %v", err)
+	}
+	return err == nil
+}
+
+// Only the isolated test WebView receives these checks. Wait for Vue and the native resize.
+func waitForPanel(t *testing.T, ctx context.Context, compact bool) bool {
+	ready := make(chan bool, 1)
+	cancel := wailsruntime.EventsOnce(ctx, "panel-ready", func(data ...interface{}) {
+		t.Logf("panel check: %v", data)
+		ready <- len(data) > 0 && data[0] == true
+	})
+	defer cancel()
+	condition := `document.querySelector('.world canvas') && innerHeight > 200`
+	if compact {
+		wailsruntime.WindowExecJS(ctx, `window.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape'}))`)
+		condition = `document.querySelector('.pill') && innerHeight < 100`
+	}
+	wailsruntime.WindowExecJS(ctx, `(function check(until){
+		const ok = !!(`+condition+`)
+		if (ok || performance.now() >= until) {
+			window.runtime.EventsEmit('panel-ready', ok, document.querySelector('main')?.className, innerWidth, innerHeight, document.visibilityState)
+		} else setTimeout(check, 100, until)
+	})(performance.now()+3500)`)
+	select {
+	case ok := <-ready:
+		return ok
+	case <-time.After(5 * time.Second):
+		t.Error("no response from the test WebView")
+		return false
+	}
+}
+
+// Sample only the isolated app's own pixel canvas, never the Windows desktop.
+func checkIslandFrame(t *testing.T, ctx context.Context) bool {
+	ready := make(chan bool, 1)
+	cancel := wailsruntime.EventsOnce(ctx, "island-frame", func(data ...interface{}) {
+		t.Logf("canvas check (ok, colors, changed, reduced motion): %v", data)
+		ready <- len(data) > 0 && data[0] == true
+	})
+	defer cancel()
+	wailsruntime.WindowExecJS(ctx, `(() => {
+		const stage = document.querySelector('.land canvas')
+		const first = stage.toDataURL()
+		const pixels = stage.getContext('2d').getImageData(0,0,stage.width,stage.height)
+		const colors = new Set(new Uint32Array(pixels.data.buffer)).size
+		const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches
+		setTimeout(() => {
+			const changed = first !== stage.toDataURL()
+			window.runtime.EventsEmit('island-frame', colors > 90 && (changed || reduced), colors, changed, reduced)
+		}, 850)
+	})()`)
+	select {
+	case ok := <-ready:
+		return ok
+	case <-time.After(5 * time.Second):
+		t.Error("no frame from the test WebView")
+		return false
+	}
+}
 
 func TestNativeDesktop(t *testing.T) {
 	if *smoke <= 0 {
 		t.Skip("requires interactive Windows desktop")
 	}
+	var startup windows.StartupInfo
+	check(t, windows.GetStartupInfo(&startup))
+	t.Logf("launcher: explicit show=%t mode=%d", startup.Flags&windows.STARTF_USESHOWWINDOW != 0, startup.ShowWindow)
 	// Go tests do not run on the main thread initialized by WebView2.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -200,16 +278,20 @@ func TestNativeDesktop(t *testing.T) {
 	check(t, err)
 	check(t, os.MkdirAll(dir, 0700))
 	app, opts := desktopOptions(dir, "FocusIslandSmokeWindow")
+	if *hardware {
+		opts.Windows.WebviewGpuIsDisabled = false
+	}
 	opts.SingleInstanceLock = nil
 	opts.Title = "FocusIsland Preview"
 	ready := opts.OnDomReady
-	verified := make(chan bool, 1)
+	verified := make(chan struct{})
 	opts.OnDomReady = func(ctx context.Context) {
 		ready(ctx)
 		defer app.Quit()
 		time.Sleep(*smoke)
 		s, err := app.Snapshot("day")
 		if err != nil || !s.Tray || s.Running {
+			t.Errorf("snapshot: err=%v tray=%t running=%t", err, s.Tray, s.Running)
 			return
 		}
 		isVisible := user.NewProc("IsWindowVisible")
@@ -223,21 +305,54 @@ func TestNativeDesktop(t *testing.T) {
 				}
 				time.Sleep(50 * time.Millisecond)
 			}
+			h := app.windowHandle()
+			visible, _, _ := isVisible.Call(h)
+			t.Errorf("visibility: handle=%x visible=%v want=%t", h, visible, want)
 			return false
 		}
-		if !waitVisible(true) || app.HideToTray() != nil || !waitVisible(false) {
+		if *profileSeconds > 0 {
+			// A profiling run always starts with an explicitly shown window.
+			// A normal smoke test still checks initial visibility without intervention.
+			app.show()
+		}
+		if !waitVisible(true) {
+			waitForPanel(t, ctx, false)
+			return
+		}
+		if *profileSeconds > 0 {
+			if !waitForPanel(t, ctx, false) || !measureDesktop(t, "expanded") ||
+				!waitForPanel(t, ctx, true) || !measureDesktop(t, "compact") {
+				return
+			}
+		}
+		if app.HideToTray() != nil || !waitVisible(false) {
+			return
+		}
+		if *profileSeconds > 0 && !measureDesktop(t, "tray") {
 			return
 		}
 		app.show()
-		verified <- waitVisible(true)
+		if !waitVisible(true) || !waitForPanel(t, ctx, false) || !checkIslandFrame(t, ctx) {
+			t.Error("restore failed after hiding")
+			return
+		}
+		for i := 0; i < *cycles; i++ {
+			if !waitForPanel(t, ctx, true) || app.HideToTray() != nil || !waitVisible(false) {
+				t.Errorf("cycle %d: collapse or hide failed", i+1)
+				return
+			}
+			app.show()
+			if !waitVisible(true) || !waitForPanel(t, ctx, false) {
+				t.Errorf("cycle %d: restore failed", i+1)
+				return
+			}
+		}
+		close(verified)
 	}
 	check(t, wails.Run(opts))
 	select {
-	case ok := <-verified:
-		if !ok {
-			t.Fatal("restore failed")
-		}
+	case <-verified:
 	default:
-		t.Fatal("desktop or tray did not initialize")
+		t.Fatal("desktop check incomplete")
 	}
 }
