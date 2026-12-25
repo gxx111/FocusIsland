@@ -192,6 +192,7 @@ var smoke = flag.Duration("desktop-smoke", 0, "show an isolated desktop window b
 var profileSeconds = flag.Int("profile-seconds", 0, "sample each desktop state for this many seconds")
 var hardware = flag.Bool("hardware", false, "compare hardware acceleration in the isolated desktop")
 var cycles = flag.Int("restore-cycles", 0, "exercise additional compact, hide and restore cycles")
+var missingShow = flag.Bool("missing-show", false, "simulate a loaded WebView whose native window was never shown")
 
 func measureDesktop(t *testing.T, state string) bool {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-File", "scripts/measure.ps1",
@@ -280,6 +281,7 @@ func TestNativeDesktop(t *testing.T) {
 	check(t, err)
 	check(t, os.MkdirAll(dir, 0700))
 	app, opts := desktopOptions(dir, "FocusIslandSmokeWindow")
+	opts.StartHidden = *missingShow
 	if *hardware {
 		opts.Windows.WebviewGpuIsDisabled = false
 	}
@@ -312,11 +314,6 @@ func TestNativeDesktop(t *testing.T) {
 			t.Errorf("visibility: handle=%x visible=%v want=%t", h, visible, want)
 			return false
 		}
-		if *profileSeconds > 0 {
-			// A profiling run always starts with an explicitly shown window.
-			// A normal smoke test still checks initial visibility without intervention.
-			app.show()
-		}
 		if !waitVisible(true) {
 			waitForPanel(t, ctx, false)
 			return
@@ -329,6 +326,13 @@ func TestNativeDesktop(t *testing.T) {
 		}
 		if app.HideToTray() != nil || !waitVisible(false) {
 			return
+		}
+		if *smoke < time.Second {
+			// A pending first-show check must respect an immediate tray click.
+			time.Sleep(time.Second)
+			if !waitVisible(false) {
+				return
+			}
 		}
 		if *profileSeconds > 0 && !measureDesktop(t, "tray") {
 			return

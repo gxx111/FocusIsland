@@ -103,6 +103,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   const beforeHide = await page.evaluate(()=>window.snapshots)
   await button('隐藏到托盘').click()
   await page.evaluate(()=>window.handlers.refresh())
+  await page.evaluate(()=>window.handlers.resume())
   assert.deepEqual(await intervals(),[])
   assert.equal(await page.evaluate(()=>window.snapshots),beforeHide)
   await page.evaluate(()=>window.handlers.restore())
@@ -126,6 +127,10 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await page.setViewportSize({width:364,height:56})
   await capture('compact')
   await button('暂停记录').click()
+  await button('开始记录').waitFor()
+  const pausedCount = await page.evaluate(()=>window.snapshots)
+  await page.evaluate(()=>window.handlers.resume())
+  assert.deepEqual(await page.evaluate(()=>[window.snapshots,window.lastPeriod,window.small]),[pausedCount+1,'live',true])
   await button('开始记录').waitFor()
   assert.deepEqual(await intervals(),[])
   await page.evaluate(async ()=>{

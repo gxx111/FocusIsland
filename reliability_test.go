@@ -1,11 +1,105 @@
 package main
 
 import (
+	"database/sql"
 	"fmt"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestPowerNotifications(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		app, opts := desktopOptions("", "PowerTest")
+		tr, err := openTracker(":memory:")
+		check(t, err)
+		app.store = tr
+		defer opts.OnShutdown(nil)
+		opts.Windows.OnSuspend()
+		opts.Windows.OnResume()
+		synctest.Wait()
+		if app.power.Load() != awake || tr.running || app.sampler != nil || tr.state != "paused" {
+			t.Fatal("resume started recording without consent")
+		}
+
+		// Keep both observations on the same local date in every CI time zone.
+		now := time.Now()
+		time.Sleep(time.Date(now.Year(), now.Month(), now.Day()+1, 9, 0, 0, 0, time.Local).Sub(now))
+		check(t, app.SetRunning(true))
+		tr.tick(time.Now().Add(time.Second), "code", "active")
+		_, err = tr.db.Exec("PRAGMA query_only = ON")
+		check(t, err)
+		opts.Windows.OnSuspend()
+		synctest.Wait()
+		if !tr.running || tr.current != "" || tr.streak != 0 || tr.writeErr == nil || tr.unsaved != 1 {
+			t.Fatal("suspend lost pending data, warning or recording preference")
+		}
+		// Only the virtual clock advances. Never sample the host's foreground window.
+		time.Sleep(8 * time.Hour)
+		_, err = tr.db.Exec("PRAGMA query_only = OFF")
+		check(t, err)
+		opts.Windows.OnResume()
+		synctest.Wait()
+		if app.power.Load() != awake || !tr.running || tr.state != "waiting" || tr.writeErr != nil ||
+			tr.unsaved != 0 || !tr.last.Equal(time.Now()) || total(t, tr, time.Now(), "day") != 1 {
+			t.Fatal("resume did not retry exactly once and reset the observation clock")
+		}
+		tr.tick(time.Now().Add(time.Second), "code", "active")
+		app.mu.Lock()
+		opts.Windows.OnSuspend()
+		opts.Windows.OnResume()
+		app.mu.Unlock()
+		synctest.Wait()
+		if app.power.Load() != awake || tr.streak != 0 || tr.unsaved != 0 || total(t, tr, time.Now(), "day") != 2 {
+			t.Fatal("rapid power transitions left a stale streak or incorrect total")
+		}
+		opts.Windows.OnSuspend()
+		synctest.Wait()
+		check(t, app.SetRunning(false))
+		opts.Windows.OnResume()
+		synctest.Wait()
+		if tr.running || tr.state != "paused" {
+			t.Fatal("resume undid a manual pause")
+		}
+	})
+}
+
+func TestUpgradeFromV02(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "activity.db")
+	db, err := sql.Open("sqlite", path)
+	check(t, err)
+	// Create the pre-island schema independently of the current initializer.
+	_, err = db.Exec(`CREATE TABLE usage(day TEXT NOT NULL, name TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY(day,name));
+		CREATE TABLE preferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+		INSERT INTO preferences VALUES(1,'{"language":"en","idleMinutes":7,"hourly":42.5,"leave":"19:30","categories":{"chrome":"focus","steam":"ignore"}}');
+		INSERT INTO usage VALUES ('2026-05-31','chrome',90),('2026-06-01','chrome',60),('2026-06-01','steam',25);`)
+	check(t, err)
+	check(t, db.Close())
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.Local)
+	tr, err := openTracker(path)
+	check(t, err)
+	s, err := tr.snapshot(now, "island")
+	check(t, err)
+	p := s.Settings
+	if s.Running || p.Language != "en" || p.Hourly != 42.5 || p.IdleMinutes != 7 || p.Leave != "19:30" ||
+		p.Sky != "auto" || p.Quiet || *s.Today != (Totals{Focus: 60}) || *s.Lifetime != (Totals{Focus: 150}) {
+		t.Fatal(s)
+	}
+	p.Sky, p.Quiet = "night", true
+	p.Categories = map[string]string{"chrome": p.Categories["chrome"]}
+	check(t, tr.save(p))
+	tr.close()
+	tr, err = openTracker(path)
+	check(t, err)
+	defer tr.close()
+	s, err = tr.snapshot(now, "island")
+	check(t, err)
+	if s.Settings.Sky != "night" || !s.Settings.Quiet || *s.Lifetime != (Totals{Focus: 150, Break: 25}) ||
+		total(t, tr, now, "day") != 85 {
+		t.Fatal(s)
+	}
+}
 
 func TestEightHoursAcrossMidnight(t *testing.T) {
 	tr, err := openTracker(":memory:")

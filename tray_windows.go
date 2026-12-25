@@ -128,6 +128,8 @@ func (a *App) HideToTray() error {
 	if !ready {
 		return errors.New("托盘不可用")
 	}
+	// Cancel (or finish) the one-time startup repair before hiding.
+	a.firstShow.Do(func() {})
 	wails.WindowHide(a.ctx)
 	wails.EventsEmit(a.ctx, "hidden")
 	return nil

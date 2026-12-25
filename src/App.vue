@@ -186,7 +186,12 @@ watch(needsClock,scheduleClock)
 onMounted(() => {
   if (window.runtime) {
     const on = window.runtime.EventsOn
-    subscriptions.push(on('refresh', refresh), on('restore', () => {
+    subscriptions.push(on('refresh', refresh), on('resume', () => {
+      if (hidden.value) return
+      now.value = new Date()
+      fit()
+      return refresh()
+    }), on('restore', () => {
       now.value = new Date()
       hidden.value = false
       layout(false)

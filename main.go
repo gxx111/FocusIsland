@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/wailsapp/wails/v2"
@@ -25,10 +26,12 @@ type App struct {
 	store       *tracker
 	done        chan struct{}
 	sampler     *time.Ticker
+	power       atomic.Int32
 	icons       map[string]string
 	tray        *trayMenu
 	windowClass string
-	trayOnce    sync.Once
+	desktopOnce sync.Once
+	firstShow   sync.Once
 }
 
 func main() {
@@ -54,6 +57,8 @@ func desktopOptions(dir, class string) (*App, *options.App) {
 		Frameless: true, AlwaysOnTop: true, BackgroundColour: options.NewRGBA(0, 0, 0, 0),
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows: &windows.Options{WebviewIsTransparent: true, WindowIsTranslucent: true,
+			OnSuspend: func() { app.notifyPower(suspended) },
+			OnResume:  func() { app.notifyPower(resuming) },
 			// The small 2D scene needs no GPU surfaces in the persistent WebView.
 			WebviewGpuIsDisabled:              true,
 			DisableFramelessWindowDecorations: true, DisablePinchZoom: true,
@@ -63,7 +68,10 @@ func desktopOptions(dir, class string) (*App, *options.App) {
 		Bind: []interface{}{app},
 		OnDomReady: func(ctx context.Context) {
 			app.Layout(false, false)
-			app.trayOnce.Do(func() { go app.runTray() })
+			app.desktopOnce.Do(func() {
+				go app.runTray()
+				go app.checkFirstShow()
+			})
 		},
 		OnStartup: func(ctx context.Context) {
 			app.mu.Lock()
@@ -105,8 +113,12 @@ func (a *App) sample() {
 			default:
 			}
 			t := a.store
-			if t.running {
+			if t.running && a.power.Load() == awake {
 				app, state := foreground(t.settings.IdleMinutes)
+				if a.power.Load() != awake {
+					a.mu.Unlock()
+					continue
+				}
 				t.tick(time.Now(), app, state)
 				if t.current != "" {
 					if _, known := a.icons[app]; !known {
@@ -158,9 +170,52 @@ func (a *App) setRunningLocked(on bool) error {
 	return err
 }
 
+const (
+	awake int32 = iota
+	suspended
+	resuming
+)
+
+// Windows sends power notifications on the UI thread. Gate sampling immediately,
+// but let a worker wait for SQLite. A newer notification supersedes a queued one.
+func (a *App) notifyPower(state int32) {
+	a.power.Store(state)
+	go a.applyPower()
+}
+
+func (a *App) applyPower() {
+	a.mu.Lock()
+	select {
+	case <-a.done:
+		a.mu.Unlock()
+		return
+	default:
+	}
+	if a.power.Load() == awake {
+		a.mu.Unlock()
+		return
+	}
+	t := a.store
+	if t != nil {
+		t.writeErr = t.flush()
+		if t.running {
+			t.setRunning(true, time.Now())
+		}
+	}
+	resumed := a.power.CompareAndSwap(resuming, awake)
+	if t != nil {
+		a.syncSampler()
+	}
+	ctx := a.ctx
+	a.mu.Unlock()
+	if resumed && ctx != nil {
+		runtime.EventsEmit(ctx, "resume")
+	}
+}
+
 // Called with a.mu held. Keep one sampler, with no timer wakeups while paused.
 func (a *App) syncSampler() {
-	if !a.store.running {
+	if !a.store.running || a.power.Load() != awake {
 		if a.sampler != nil {
 			a.sampler.Stop()
 		}

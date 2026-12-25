@@ -82,6 +82,26 @@ func (a *App) windowHandle() uintptr {
 	return h
 }
 
+// DOM readiness does not guarantee that the outer HWND was shown. Give Wails
+// its normal first show, then repair only an invisible window without activation.
+func (a *App) checkFirstShow() {
+	select {
+	case <-a.done:
+		return
+	case <-time.After(750 * time.Millisecond):
+	}
+	a.firstShow.Do(func() {
+		h := a.windowHandle()
+		if h == 0 {
+			return
+		}
+		if visible, _, _ := user.NewProc("IsWindowVisible").Call(h); visible == 0 {
+			const swShowNA = 8
+			user.NewProc("ShowWindow").Call(h, swShowNA)
+		}
+	})
+}
+
 // Resize and reposition in the same physical coordinate system, even on scaled displays.
 func (a *App) Layout(compact, top bool) {
 	h := a.windowHandle()
