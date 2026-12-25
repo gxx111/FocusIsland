@@ -221,7 +221,9 @@ func waitForPanel(t *testing.T, ctx context.Context, compact bool) bool {
 	wailsruntime.WindowExecJS(ctx, `(function check(until){
 		const ok = !!(`+condition+`)
 		if (ok || performance.now() >= until) {
-			window.runtime.EventsEmit('panel-ready', ok, document.querySelector('main')?.className, innerWidth, innerHeight, document.visibilityState)
+			const view = document.querySelector('main > :is(.world,.empty,.range,form)')
+			window.runtime.EventsEmit('panel-ready', ok, document.querySelector('main')?.className,
+				innerWidth, innerHeight, document.visibilityState, view?.className || view?.tagName || 'none', !!document.querySelector('[role=alert]'))
 		} else setTimeout(check, 100, until)
 	})(performance.now()+3500)`)
 	select {

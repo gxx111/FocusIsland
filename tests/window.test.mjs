@@ -134,9 +134,33 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   })
   await button('暂停记录').waitFor()
   assert.deepEqual(await intervals(),[1000])
-  await button('展开专注岛').click()
-  await page.setViewportSize({width:430,height:584})
   await button('暂停记录').click()
+  await button('开始记录').waitFor()
+  // Simulate opening the island from the tray with IPC slower than the clock.
+  await page.evaluate(() => {
+    window.handlers.hidden()
+    const api = window.go.main.App
+    const snapshot = api.Snapshot
+    window.slowCalls = 0
+    api.Snapshot = async period => {
+      window.slowCalls++
+      await new Promise(resolve=>{ window.finishSnapshot = resolve })
+      return snapshot(period)
+    }
+    window.resumeSnapshots = () => {
+      api.Snapshot = snapshot
+      window.finishSnapshot()
+    }
+    window.handlers.restore()
+  })
+  await page.setViewportSize({width:430,height:584})
+  await page.waitForFunction(()=>window.slowCalls >= 1)
+  await page.waitForTimeout(1250)
+  assert.equal(await page.evaluate(()=>window.slowCalls),1)
+  await page.evaluate(()=>window.resumeSnapshots())
+  await island.waitFor()
+  await button('收起到桌面顶部').click()
+  await button('展开专注岛').click()
   await button('岛屿徽章').click()
   await page.getByText('小屋落成').waitFor()
   await capture('badges')

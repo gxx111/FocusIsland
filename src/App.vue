@@ -61,6 +61,7 @@ const status = computed(() => {
 })
 const money = (n: number) => '¥' + ((data.value?.settings.hourly ?? 0)*n/3600).toFixed(2)
 let request = 0
+let fetching = false
 let timer = 0
 let notice = 0
 let resizeTimer = 0
@@ -70,6 +71,7 @@ async function refresh() {
   if (hidden.value) return
   const id = ++request
   if (!api) { failure.value = text.value.disconnected; return }
+  fetching = true
   try {
     const key = currentKey.value
     const result = await api.Snapshot(requested.value)
@@ -86,6 +88,8 @@ async function refresh() {
     }
   } catch (e) {
     if (id === request) failure.value = language.value === 'en' ? text.value.storage : String(e)
+  } finally {
+    if (id === request) fetching = false
   }
 }
 async function run(action: () => Promise<void>) {
@@ -174,7 +178,8 @@ function scheduleClock() {
   if (!needsClock.value) return
   timer = window.setInterval(() => {
     now.value = new Date()
-    if (!busy.value && (loaded.value!==currentKey.value || data.value?.running || !data.value?.tray || failure.value)) refresh()
+    // A slow snapshot must finish before polling again. User actions can still supersede it.
+    if (!busy.value && !fetching && (loaded.value!==currentKey.value || data.value?.running || !data.value?.tray || failure.value)) refresh()
   }, 1000)
 }
 watch(needsClock,scheduleClock)
@@ -188,6 +193,7 @@ onMounted(() => {
     }), on('hidden', () => {
       hidden.value = true
       request++
+      fetching = false
       clearTimeout(resizeTimer)
     }))
   }
