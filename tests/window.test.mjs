@@ -22,7 +22,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
       return drawText.apply(this,args)
     }
     let rows = []
-    let settings = { language:'zh', sky:'day', quiet:false, idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
+    let settings = { language:'zh', sky:'day', quiet:false, rememberIcons:false, idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
     let running = false
     window.handlers = {}
     window.runtime = { EventsOn(name, fn) {
@@ -44,6 +44,11 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
       clear(id)
     }
     window.writes = 0
+    window.iconCalls = 0
+    window.iconVersion = 0
+    const icon = document.createElement('canvas')
+    icon.width = icon.height = 32
+    icon.getContext('2d').fillRect(0,0,32,32)
     window.go = { main: { App: {
       async SavePostcard(image) { window.postcard = image; return true },
       async Startup() { return window.startup },
@@ -54,7 +59,10 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
       },
       async HideToTray() { window.handlers.hidden(); window.hiddenToTray = true },
       async Export(period) { window.exported = period; return !window.cancelExport },
-      async Icon() { return '' },
+      async Icons() {
+        window.iconCalls++
+        return window.iconVersion ? { chrome:icon.toDataURL(), codex:icon.toDataURL() } : {}
+      },
       async Snapshot(period) {
         window.snapshots++
         window.lastPeriod = period
@@ -64,7 +72,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
         })).filter(r => r.category !== 'ignore')
         const lifetime = {focus:0,break:0,other:0}
         visible.forEach(row => { lifetime[row.category]+=row.seconds })
-        return { settings: structuredClone(settings), tray:true, running, rows: ['live','island'].includes(period) ? [] : visible,
+        return { settings: structuredClone(settings), iconVersion:window.iconVersion, tray:true, running, rows: ['live','island'].includes(period) ? [] : visible,
           today: period==='island' ? lifetime : undefined,
           lifetime: period==='island' ? lifetime : undefined,
           state: running ? 'active' : 'paused', warning: false,
@@ -144,6 +152,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   // Simulate opening the island from the tray with IPC slower than the clock.
   await page.evaluate(() => {
     window.handlers.hidden()
+    window.iconVersion++
     const api = window.go.main.App
     const snapshot = api.Snapshot
     window.slowCalls = 0
@@ -178,8 +187,14 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   assert.deepEqual(await page.locator('.print').evaluate(c=>[c.width,c.height]),[864,864])
   await capture('postcard')
   await button('统计').click()
+  // No current app while paused. Both icons came from the hidden session.
+  await page.waitForFunction(()=>document.querySelectorAll('.ranking li img').length===2 &&
+    [...document.querySelectorAll('.ranking li img')].every(img=>img.naturalWidth===32))
+  assert.equal(await page.locator('.ranking li .avatar').count(),3)
+  assert.equal(await page.locator('.ranking li').filter({hasText:'Chrome'}).locator('img').count(),1)
   await button('本月').click()
   await page.getByText('83:04:50', {exact:true}).waitFor()
+  assert.equal(await page.evaluate(()=>window.iconCalls),1)
   await button('导出本周期全部分类 CSV').click()
   await page.getByText('CSV 已保存').waitFor()
   assert.equal(await page.evaluate(() => window.exported),'month')
@@ -197,6 +212,9 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   assert.equal(await page.locator('li').count(),3)
   await page.getByLabel('筛选分类').selectOption('all')
   await button('偏好设置').click()
+  const remember = page.getByRole('switch',{name:'记住应用图标'})
+  assert.equal(await remember.isChecked(),false)
+  await remember.check()
   await page.getByLabel('时薪', {exact:false}).fill('50')
   await capture('settings')
   await button('保存设置').click()
@@ -211,7 +229,9 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await capture('narrow')
   await page.getByLabel('Chrome 分类').selectOption('ignore')
   await page.getByText('4 个应用').waitFor()
+  assert.equal(await page.locator('.ranking li img').count(),1)
   await button('偏好设置').click()
+  assert.equal(await remember.isChecked(),true)
   await button('恢复默认分类').click()
   await button('保存设置').click()
   await page.getByText('5 个应用').waitFor()

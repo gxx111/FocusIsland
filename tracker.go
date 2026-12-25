@@ -14,13 +14,14 @@ import (
 var errStorage = errors.New("无法读写本地数据库，请检查磁盘空间和目录权限")
 
 type Settings struct {
-	Sky         string            `json:"sky"`
-	Quiet       bool              `json:"quiet"`
-	Language    string            `json:"language"`
-	IdleMinutes int               `json:"idleMinutes"`
-	Hourly      float64           `json:"hourly"`
-	Leave       string            `json:"leave"`
-	Categories  map[string]string `json:"categories"`
+	RememberIcons bool              `json:"rememberIcons"`
+	Sky           string            `json:"sky"`
+	Quiet         bool              `json:"quiet"`
+	Language      string            `json:"language"`
+	IdleMinutes   int               `json:"idleMinutes"`
+	Hourly        float64           `json:"hourly"`
+	Leave         string            `json:"leave"`
+	Categories    map[string]string `json:"categories"`
 }
 
 type Usage struct {
@@ -30,15 +31,16 @@ type Usage struct {
 }
 
 type Snapshot struct {
-	Lifetime *Totals  `json:"lifetime,omitempty"`
-	Today    *Totals  `json:"today,omitempty"`
-	Tray     bool     `json:"tray"`
-	Settings Settings `json:"settings"`
-	Rows     []Usage  `json:"rows"`
-	State    string   `json:"state"`
-	Current  Usage    `json:"current"`
-	Running  bool     `json:"running"`
-	Warning  bool     `json:"warning"`
+	IconVersion uint64   `json:"iconVersion"`
+	Lifetime    *Totals  `json:"lifetime,omitempty"`
+	Today       *Totals  `json:"today,omitempty"`
+	Tray        bool     `json:"tray"`
+	Settings    Settings `json:"settings"`
+	Rows        []Usage  `json:"rows"`
+	State       string   `json:"state"`
+	Current     Usage    `json:"current"`
+	Running     bool     `json:"running"`
+	Warning     bool     `json:"warning"`
 }
 
 type Totals struct {
@@ -73,6 +75,10 @@ func (c *islandCache) add(day, category string, seconds int) {
 }
 
 type tracker struct {
+	icons          map[string]string
+	iconVersion    uint64
+	lastIconMiss   string
+	retryIconAt    time.Time
 	db             *sql.DB
 	settings       Settings
 	running        bool
@@ -94,12 +100,13 @@ func openTracker(path string) (*tracker, error) {
 	_, err = db.Exec(`PRAGMA busy_timeout=2500;
 		CREATE TABLE IF NOT EXISTS usage(day TEXT NOT NULL, name TEXT NOT NULL, seconds INTEGER NOT NULL,
 			PRIMARY KEY(day,name));
-		CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);`)
+		CREATE TABLE IF NOT EXISTS preferences(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+		CREATE TABLE IF NOT EXISTS app_icons(name TEXT PRIMARY KEY, image TEXT NOT NULL);`)
 	if err != nil {
 		db.Close()
 		return nil, err
 	}
-	t := &tracker{db: db, state: "paused", pending: map[key]int{},
+	t := &tracker{db: db, state: "paused", pending: map[key]int{}, icons: map[string]string{},
 		settings: Settings{Sky: "auto", Language: "zh", IdleMinutes: 5, Leave: "18:00", Categories: map[string]string{}}}
 	var raw string
 	err = db.QueryRow("SELECT value FROM preferences WHERE id=1").Scan(&raw)
@@ -109,6 +116,9 @@ func openTracker(path string) (*tracker, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		db.Close()
 		return nil, err
+	}
+	if t.settings.RememberIcons {
+		t.loadIcons()
 	}
 	return t, nil
 }
@@ -148,8 +158,22 @@ func (t *tracker) save(s Settings) error {
 	if err != nil {
 		return err
 	}
-	if _, err = t.db.Exec("INSERT OR REPLACE INTO preferences VALUES(1,?)", string(raw)); err != nil {
+	tx, err := t.db.Begin()
+	if err != nil {
 		return errStorage
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT OR REPLACE INTO preferences VALUES(1,?)", string(raw)); err != nil {
+		return errStorage
+	}
+	if err = t.saveIconPreferences(tx, s); err != nil || tx.Commit() != nil {
+		return errStorage
+	}
+	for name := range t.icons {
+		if s.category(name) == "ignore" {
+			delete(t.icons, name)
+			t.iconVersion++
+		}
 	}
 	t.settings = s
 	t.island = nil
@@ -274,7 +298,7 @@ func (t *tracker) islandTotals(day string) (islandCache, error) {
 }
 
 func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
-	result := Snapshot{Settings: t.settings, Running: t.running, State: t.state, Warning: t.writeErr != nil,
+	result := Snapshot{IconVersion: t.iconVersion, Settings: t.settings, Running: t.running, State: t.state, Warning: t.writeErr != nil,
 		Current: Usage{t.current, t.settings.category(t.current), t.streak}, Rows: []Usage{}}
 	if period == "live" {
 		return result, nil
@@ -323,9 +347,17 @@ func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
 }
 
 func (t *tracker) clear() error {
-	if _, err := t.db.Exec("DELETE FROM usage"); err != nil {
+	tx, err := t.db.Begin()
+	if err != nil {
 		return errStorage
 	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("DELETE FROM usage; DELETE FROM app_icons"); err != nil || tx.Commit() != nil {
+		return errStorage
+	}
+	clear(t.icons)
+	t.iconVersion++
+	t.lastIconMiss = ""
 	clear(t.pending)
 	t.unsaved = 0
 	t.island = nil

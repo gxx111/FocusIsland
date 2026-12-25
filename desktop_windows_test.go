@@ -152,6 +152,26 @@ func TestLegacyPreferences(t *testing.T) {
 	}
 }
 
+func sharedWindowIcon(t *testing.T) string {
+	t.Helper()
+	const information = 32516
+	h, _, _ := user.NewProc("LoadIconW").Call(0, information)
+	if h == 0 {
+		t.Fatal("could not load shared Windows icon")
+	}
+	return renderIcon(h)
+}
+
+func TestRenderSharedWindowIcon(t *testing.T) {
+	data, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sharedWindowIcon(t), iconPrefix))
+	check(t, err)
+	img, err := png.Decode(bytes.NewReader(data))
+	check(t, err)
+	if img.Bounds().Dx() != 32 || img.Bounds().Dy() != 32 {
+		t.Fatal(img.Bounds())
+	}
+}
+
 func TestTrayIcons(t *testing.T) {
 	if bytes.Equal(trayIcon(true), trayIcon(false)) {
 		t.Fatal("identical tray states")
@@ -193,6 +213,7 @@ var profileSeconds = flag.Int("profile-seconds", 0, "sample each desktop state f
 var hardware = flag.Bool("hardware", false, "compare hardware acceleration in the isolated desktop")
 var cycles = flag.Int("restore-cycles", 0, "exercise additional compact, hide and restore cycles")
 var missingShow = flag.Bool("missing-show", false, "simulate a loaded WebView whose native window was never shown")
+var checkIcons = flag.Bool("check-icons", false, "verify a paused ranking with an isolated Windows icon fixture")
 
 func measureDesktop(t *testing.T, state string) bool {
 	cmd := exec.Command("powershell.exe", "-NoProfile", "-File", "scripts/measure.ps1",
@@ -264,6 +285,28 @@ func checkIslandFrame(t *testing.T, ctx context.Context) bool {
 	}
 }
 
+func checkRankingIcon(t *testing.T, ctx context.Context) bool {
+	ready := make(chan bool, 1)
+	cancel := wailsruntime.EventsOnce(ctx, "ranking-icon", func(data ...interface{}) {
+		ready <- len(data) > 0 && data[0] == true
+	})
+	defer cancel()
+	wailsruntime.WindowExecJS(ctx, `document.querySelectorAll('.views button')[1].click();
+		(function check(until){
+			const img = document.querySelector('.ranking li img')
+			if (img?.naturalWidth === 32 || performance.now() >= until)
+				window.runtime.EventsEmit('ranking-icon', img?.naturalWidth === 32 && img?.naturalHeight === 32)
+			else setTimeout(check, 50, until)
+		})(performance.now()+3500)`)
+	select {
+	case ok := <-ready:
+		t.Logf("paused ranking decoded a native 32px icon: %t", ok)
+		return ok
+	case <-time.After(5 * time.Second):
+		return false
+	}
+}
+
 func TestNativeDesktop(t *testing.T) {
 	if *smoke <= 0 {
 		t.Skip("requires interactive Windows desktop")
@@ -280,7 +323,23 @@ func TestNativeDesktop(t *testing.T) {
 	dir, err := filepath.Abs("build/smoke")
 	check(t, err)
 	check(t, os.MkdirAll(dir, 0700))
+	webview := filepath.Join(dir, "webview")
+	if *checkIcons {
+		// Use the normal startup path, but never seed the reusable smoke database.
+		dir = t.TempDir()
+		tr, err := openTracker(filepath.Join(dir, "activity.db"))
+		check(t, err)
+		now := time.Now()
+		s := tr.settings
+		s.RememberIcons = true
+		check(t, tr.save(s))
+		check(t, tr.setRunning(true, now.Add(-time.Second)))
+		tr.tick(now, "example", "active")
+		tr.observeIcon(now, "example", func(string) string { return sharedWindowIcon(t) })
+		tr.close()
+	}
 	app, opts := desktopOptions(dir, "FocusIslandSmokeWindow")
+	opts.Windows.WebviewUserDataPath = webview
 	opts.StartHidden = *missingShow
 	if *hardware {
 		opts.Windows.WebviewGpuIsDisabled = false
@@ -352,6 +411,10 @@ func TestNativeDesktop(t *testing.T) {
 				t.Errorf("cycle %d: restore failed", i+1)
 				return
 			}
+		}
+		if *checkIcons && !checkRankingIcon(t, ctx) {
+			t.Error("missing ranking icon after restart")
+			return
 		}
 		close(verified)
 	}

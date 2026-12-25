@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -27,7 +28,6 @@ type App struct {
 	done        chan struct{}
 	sampler     *time.Ticker
 	power       atomic.Int32
-	icons       map[string]string
 	tray        *trayMenu
 	windowClass string
 	desktopOnce sync.Once
@@ -51,7 +51,7 @@ func main() {
 }
 
 func desktopOptions(dir, class string) (*App, *options.App) {
-	app := &App{done: make(chan struct{}), icons: make(map[string]string), windowClass: class}
+	app := &App{done: make(chan struct{}), windowClass: class}
 	return app, &options.App{
 		Title: "FocusIsland", Width: 430, Height: 584, DisableResize: true,
 		Frameless: true, AlwaysOnTop: true, BackgroundColour: options.NewRGBA(0, 0, 0, 0),
@@ -119,14 +119,10 @@ func (a *App) sample() {
 					a.mu.Unlock()
 					continue
 				}
-				t.tick(time.Now(), app, state)
-				if t.current != "" {
-					if _, known := a.icons[app]; !known {
-						if len(a.icons) >= 256 {
-							clear(a.icons)
-						}
-						a.icons[app] = foregroundIcon(app)
-					}
+				now := time.Now()
+				t.tick(now, app, state)
+				if t.current != "" && t.streak > 0 {
+					t.observeIcon(now, app, foregroundIcon)
 				}
 				if t.unsaved >= 10 {
 					t.writeErr = t.flush()
@@ -137,10 +133,13 @@ func (a *App) sample() {
 	}
 }
 
-func (a *App) Icon(name string) string {
+func (a *App) Icons() map[string]string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.icons[name]
+	if a.store == nil {
+		return map[string]string{}
+	}
+	return maps.Clone(a.store.icons)
 }
 
 func (a *App) Snapshot(period string) (Snapshot, error) {
@@ -237,11 +236,6 @@ func (a *App) Save(s Settings) error {
 		return err
 	}
 	a.refreshTray()
-	for name, category := range s.Categories {
-		if category == "ignore" {
-			delete(a.icons, name)
-		}
-	}
 	return nil
 }
 
@@ -251,7 +245,6 @@ func (a *App) Clear() error {
 	if a.store == nil {
 		return errStorage
 	}
-	clear(a.icons)
 	err := a.store.clear()
 	a.syncSampler()
 	a.refreshTray()

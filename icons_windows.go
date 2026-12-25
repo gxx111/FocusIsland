@@ -13,6 +13,7 @@ import (
 
 var (
 	classLong    = user.NewProc("GetClassLongPtrW")
+	sendTimeout  = user.NewProc("SendMessageTimeoutW")
 	drawIcon     = user.NewProc("DrawIconEx")
 	gdi          = windows.NewLazySystemDLL("gdi32.dll")
 	createDC     = gdi.NewProc("CreateCompatibleDC")
@@ -23,17 +24,36 @@ var (
 	flushGDI     = gdi.NewProc("GdiFlush")
 )
 
-// Use the window class's shared icon, never load the foreground executable or its files.
+// Use only shared window icons. Never load the executable or read its files.
 func foregroundIcon(expected string) string {
 	h := windows.GetForegroundWindow()
 	if name, _ := windowApp(h); name != expected || classLong.Find() != nil {
 		return ""
 	}
-	const classIcon = ^uintptr(13) // GCLP_HICON (-14)
-	icon, _, _ := classLong.Call(uintptr(h), classIcon)
-	if icon == 0 {
-		return ""
+	for _, index := range []uintptr{^uintptr(13), ^uintptr(33)} { // GCLP_HICON, GCLP_HICONSM
+		icon, _, _ := classLong.Call(uintptr(h), index)
+		if icon != 0 {
+			if data := renderIcon(icon); data != "" {
+				return data
+			}
+		}
 	}
+	// Some apps set an icon on the window, not the class. Bound the wait for busy apps.
+	const wmGetIcon, abortIfHung = 0x007f, 0x0002
+	for _, size := range []uintptr{1, 2} { // ICON_BIG, ICON_SMALL2
+		var icon uintptr
+		ok, _, _ := sendTimeout.Call(uintptr(h), wmGetIcon, size, 0, abortIfHung, 40, uintptr(unsafe.Pointer(&icon)))
+		if ok == 0 {
+			break
+		}
+		if icon != 0 {
+			return renderIcon(icon)
+		}
+	}
+	return ""
+}
+
+func renderIcon(icon uintptr) string {
 	const n = 32
 	// The memory DC and its GDI batch belong to the creating thread.
 	runtime.LockOSThread()
@@ -73,5 +93,5 @@ func foregroundIcon(expected string) string {
 	if !visible || png.Encode(&buf, dst) != nil {
 		return ""
 	}
-	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())
+	return iconPrefix + base64.StdEncoding.EncodeToString(buf.Bytes())
 }

@@ -45,6 +45,9 @@ function submit() {
       <label>{{ draft.language==='zh'?'安静模式':'Reduce motion' }}
         <input type="checkbox" role="switch" v-model="draft.quiet"/>
       </label>
+      <label>{{ draft.language==='zh'?'记住应用图标':'Remember app icons' }}
+        <input type="checkbox" role="switch" v-model="draft.rememberIcons"/>
+      </label>
       <h2>{{ text.ignored }}</h2>
       <small v-if="!ignored.length">{{ text.none }}</small>
       <div v-for="name in ignored" :key="name" class="restore">

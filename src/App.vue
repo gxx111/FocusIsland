@@ -21,6 +21,7 @@ declare global {
 const api = window.go?.main.App
 const data = ref<Snapshot>()
 const iconsByName = ref(new Map<string,string>())
+let iconVersion = 0
 const now = ref(new Date())
 const compact = ref(false)
 const editing = ref(false)
@@ -79,12 +80,12 @@ async function refresh() {
     data.value = result
     loaded.value = key
     failure.value = ''
-    const name = result.current.name
-    if (name && !iconsByName.value.has(name)) {
-      const icon = await api.Icon(name)
-      if (id !== request) return
-      if (iconsByName.value.size >= 256) iconsByName.value.clear()
-      iconsByName.value.set(name,icon)
+    if ((compact.value || view.value==='stats') && iconVersion !== result.iconVersion) {
+      // A tray session can add several icons without any foreground UI updates.
+      const images = await api.Icons().catch(() => null)
+      if (id !== request || !images) return
+      iconsByName.value = new Map(Object.entries(images))
+      iconVersion = result.iconVersion
     }
   } catch (e) {
     if (id === request) failure.value = language.value === 'en' ? text.value.storage : String(e)
@@ -223,7 +224,7 @@ onUnmounted(() => {
   <main v-if="compact && data" class="pill">
     <div class="drag grip" :title="text.drag"><GripVertical :size="15" /></div>
     <button class="mini" :title="text.stats" @click="layout(false)">
-      <img v-if="iconsByName.get(data.current.name)" :src="iconsByName.get(data.current.name)" width="22" height="22" alt="" />
+      <img v-if="iconsByName.get(data.current.name)" :src="iconsByName.get(data.current.name)" width="22" height="22" alt="" @error="iconsByName.delete(data.current.name)" />
       <TreePalm v-else :size="21" class="mint" />
       <strong class="truncate">{{ status }}</strong>
       <span v-if="active" :class="data.current.category">{{ text.labels[data.current.category] }}</span>
@@ -306,7 +307,7 @@ onUnmounted(() => {
           </div>
           <ul v-else>
             <li v-for="row in ranked" :key="row.name">
-              <img v-if="iconsByName.get(row.name)" :src="iconsByName.get(row.name)" width="30" height="30" alt="" />
+              <img v-if="iconsByName.get(row.name)" :src="iconsByName.get(row.name)" width="30" height="30" alt="" @error="iconsByName.delete(row.name)" />
               <span v-else :class="['avatar',row.category]">{{ appName(row.name).slice(0,1) }}</span>
               <div class="appname"><b class="truncate" :title="row.name+'.exe'">{{ appName(row.name) }}</b>
                 <div class="track"><i :class="row.category" :style="{width: `${100*row.seconds/stats.total}%`}" /></div>
