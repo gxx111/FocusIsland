@@ -3,6 +3,8 @@ export type Period = 'day' | 'week' | 'month'
 export type Choice = Category | 'ignore'
 export type Language = 'zh' | 'en'
 export type Settings = {
+  sky: 'auto'|'dawn'|'day'|'dusk'|'night'
+  quiet: boolean
   language: Language
   idleMinutes: number
   hourly: number
@@ -11,6 +13,7 @@ export type Settings = {
 }
 export type Usage = { name: string; category: Category; seconds: number }
 export type Snapshot = {
+  lifetime?: Record<Category,number>
   tray: boolean
   settings: Settings
   running: boolean
@@ -22,7 +25,7 @@ export type Snapshot = {
 
 export interface Desktop {
   Icon(name:string): Promise<string>
-  Snapshot(period: Period | 'live'): Promise<Snapshot>
+  Snapshot(period: Period | 'live' | 'island'): Promise<Snapshot>
   HideToTray(): Promise<void>
   Startup(): Promise<boolean>
   SetStartup(enable: boolean): Promise<void>

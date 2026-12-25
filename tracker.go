@@ -14,6 +14,8 @@ import (
 var errStorage = errors.New("无法读写本地数据库，请检查磁盘空间和目录权限")
 
 type Settings struct {
+	Sky         string            `json:"sky"`
+	Quiet       bool              `json:"quiet"`
 	Language    string            `json:"language"`
 	IdleMinutes int               `json:"idleMinutes"`
 	Hourly      float64           `json:"hourly"`
@@ -28,6 +30,7 @@ type Usage struct {
 }
 
 type Snapshot struct {
+	Lifetime *Totals  `json:"lifetime,omitempty"`
 	Tray     bool     `json:"tray"`
 	Settings Settings `json:"settings"`
 	Rows     []Usage  `json:"rows"`
@@ -35,6 +38,23 @@ type Snapshot struct {
 	Current  Usage    `json:"current"`
 	Running  bool     `json:"running"`
 	Warning  bool     `json:"warning"`
+}
+
+type Totals struct {
+	Focus int `json:"focus"`
+	Break int `json:"break"`
+	Other int `json:"other"`
+}
+
+func (s *Totals) add(category string, seconds int) {
+	switch category {
+	case "focus":
+		s.Focus += seconds
+	case "break":
+		s.Break += seconds
+	case "other":
+		s.Other += seconds
+	}
 }
 
 type key struct{ day, name string }
@@ -49,6 +69,7 @@ type tracker struct {
 	pending        map[key]int
 	unsaved        int
 	writeErr       error
+	lifetime       *Totals
 }
 
 func openTracker(path string) (*tracker, error) {
@@ -66,7 +87,7 @@ func openTracker(path string) (*tracker, error) {
 		return nil, err
 	}
 	t := &tracker{db: db, state: "paused", pending: map[key]int{},
-		settings: Settings{Language: "zh", IdleMinutes: 5, Leave: "18:00", Categories: map[string]string{}}}
+		settings: Settings{Sky: "auto", Language: "zh", IdleMinutes: 5, Leave: "18:00", Categories: map[string]string{}}}
 	var raw string
 	err = db.QueryRow("SELECT value FROM preferences WHERE id=1").Scan(&raw)
 	if err == nil {
@@ -93,6 +114,11 @@ func (s Settings) category(name string) string {
 }
 
 func (t *tracker) save(s Settings) error {
+	switch s.Sky {
+	case "auto", "dawn", "day", "dusk", "night":
+	default:
+		return errors.New("无效的岛屿场景")
+	}
 	if s.Language != "zh" && s.Language != "en" {
 		return errors.New("无效的语言设置")
 	}
@@ -113,6 +139,7 @@ func (t *tracker) save(s Settings) error {
 		return errStorage
 	}
 	t.settings = s
+	t.lifetime = nil
 	if s.category(t.current) == "ignore" {
 		t.current = ""
 		t.state = "ignored"
@@ -155,6 +182,9 @@ func (t *tracker) tick(now time.Time, name, state string) {
 		return
 	}
 	t.pending[key{now.Format(time.DateOnly), name}]++
+	if t.lifetime != nil {
+		t.lifetime.add(t.settings.category(name), 1)
+	}
 	t.unsaved++
 	t.streak++
 }
@@ -197,11 +227,49 @@ func dateRange(now time.Time, period string) (string, string, error) {
 	return start.Format(time.DateOnly), now.Format(time.DateOnly), nil
 }
 
+// Aggregate history once per classification change. Pending seconds are counted
+// when observed, never when flushed. Return a copy before releasing App.mu.
+func (t *tracker) islandTotals() (*Totals, error) {
+	if t.lifetime == nil {
+		rows, err := t.db.Query("SELECT name,SUM(seconds) FROM usage GROUP BY name")
+		if err != nil {
+			return nil, errStorage
+		}
+		defer rows.Close()
+		var sum Totals
+		for rows.Next() {
+			var name string
+			var seconds int
+			if rows.Scan(&name, &seconds) != nil {
+				return nil, errStorage
+			}
+			sum.add(t.settings.category(name), seconds)
+		}
+		if rows.Err() != nil {
+			return nil, errStorage
+		}
+		for k, n := range t.pending {
+			sum.add(t.settings.category(k.name), n)
+		}
+		t.lifetime = &sum
+	}
+	copy := *t.lifetime
+	return &copy, nil
+}
+
 func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
 	result := Snapshot{Settings: t.settings, Running: t.running, State: t.state, Warning: t.writeErr != nil,
 		Current: Usage{t.current, t.settings.category(t.current), t.streak}, Rows: []Usage{}}
 	if period == "live" {
 		return result, nil
+	}
+	if period == "island" {
+		totals, err := t.islandTotals()
+		if err != nil {
+			return result, err
+		}
+		result.Lifetime = totals
+		period = "day"
 	}
 	from, to, err := dateRange(now, period)
 	if err != nil {
@@ -243,6 +311,7 @@ func (t *tracker) clear() error {
 	}
 	clear(t.pending)
 	t.unsaved = 0
+	t.lifetime = nil
 	return t.setRunning(false, time.Now())
 }
 
