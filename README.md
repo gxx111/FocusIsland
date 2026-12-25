@@ -1,6 +1,13 @@
 # FocusIsland · 专注岛
 
-Windows 桌面上的个人应用计时器。收起时显示当前应用、分类和连续使用时间；展开后看今日、本周、本月的应用排行、专注和摸鱼时间。**0.2.0 桌面预览版，尚未正式发布。**
+上班养岛，下班看海。FocusIsland 是一款 Windows 桌面应用计时器，收起时显示当前应用、分类和连续使用时间，展开后能看小岛成长、查用时、保存今日明信片。**0.2.6 交互预览版，像素场景为程序绘制的预览，尚未正式发布。**
+
+## 我的岛
+
+- 第一次打开先点「开始记录」。累计 5 分钟活跃时间升到 2 级，15 分钟出现小屋。专注让岛上开花，摸鱼也能解锁沙滩伞。暂停不扣分，没有连续签到要求。
+- 点小满听它说话，点雨云切换小雨，点奖章查看解锁进度。光照默认跟随本地时间，可在偏好设置中固定为清晨、晴昼、落日或星夜，或打开安静模式停止循环动画。
+- 「统计」按日、周、月看应用排行。岛屿等级和徽章按全部可见历史计算，修改分类或忽略应用会重新计算，清空记录会重置成长。
+- 「明信片」按今天的时间分配生成称号。有记录时可保存 864 × 864 PNG，只展示岛屿、日期、等级、称号与三类时长，不含应用名和收入。保存不会自动分享。
 
 ## 运行
 
@@ -34,11 +41,11 @@ npm run package
 `npm run verify` 构建内嵌资源，运行 Go 和前端逻辑测试、`go vet`。`npm run test:ui` 需要已构建的 `dist/` 和 Edge，使用模拟桌面接口，不读写真实统计。`npm run package` 产生以下文件并输出 SHA-256：
 
 ```text
-build/release/0.2.0/Mestor_T_FocusIsland.exe
-build/release/0.2.0/Mestor_T_FocusIsland-Portable.zip
-build/release/0.2.0/SHA256SUMS.txt
+build/release/0.2.6/Mestor_T_FocusIsland.exe
+build/release/0.2.6/Mestor_T_FocusIsland-Portable.zip
+build/release/0.2.6/SHA256SUMS.txt
 ```
 
 `npm run debug` 构建保留调试符号的 `Mestor_T_FocusIsland_Debug.exe`。在交互式 Windows 桌面完成 verify 后，可额外运行 `.\build\Mestor_T_FocusIsland.test.exe -test.run=TestNativeDesktop -desktop-smoke=5s -test.timeout=30s`。它使用独立的 `build/smoke` 数据目录，检查默认暂停、托盘、隐藏和恢复。发布前仍需在实际 Windows 设备验证多屏混合缩放、登录启动、锁屏、系统休眠和长时间运行。当前本地构建未做代码签名。
 
-详细说明：[产品与路线图](docs/PRODUCT.md) · [隐私](PRIVACY.md) · [开发约定](AGENTS.md)
+详细说明：[产品与路线图](docs/PRODUCT.md) · [小岛成长规则](docs/ISLAND.md) · [隐私](PRIVACY.md) · [开发约定](AGENTS.md)

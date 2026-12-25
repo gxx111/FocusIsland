@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/csv"
 	"flag"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -157,6 +159,28 @@ func TestTrayIcons(t *testing.T) {
 		if img.Bounds().Dx() != 32 {
 			t.Fatal(img.Bounds())
 		}
+	}
+}
+
+func TestPostcardValidation(t *testing.T) {
+	if _, err := postcardPNG("not an image"); err == nil {
+		t.Fatal("accepted garbage")
+	}
+	if _, err := postcardPNG(base64.StdEncoding.EncodeToString(trayIcon(true)[22:])); err == nil {
+		t.Fatal("accepted wrong size")
+	}
+	var buf bytes.Buffer
+	check(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 864, 864))))
+	buf.WriteString("private-metadata")
+	data, err := postcardPNG(base64.StdEncoding.EncodeToString(buf.Bytes()))
+	check(t, err)
+	if bytes.Contains(data, []byte("private-metadata")) {
+		t.Fatal("retained metadata")
+	}
+	path := filepath.Join(t.TempDir(), "card.png")
+	check(t, writeExport(path, ".png", data, errCard))
+	if writeExport(path+".exe", ".png", data, errCard) == nil {
+		t.Fatal("non-image target")
 	}
 }
 

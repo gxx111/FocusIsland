@@ -2,9 +2,10 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   ChevronDown, ChevronUp, CircleAlert, Clock3, Coffee, Ellipsis, Focus, GripVertical,
-  Download, ListFilter, Minus, Pause, Play, Power, Settings2, ShieldCheck, TreePalm, Wallet, X
+  ChartNoAxesColumn, Download, ListFilter, Mail, Minus, Pause, Play, Power, Settings2, ShieldCheck, TreePalm, Wallet, X
 } from '@lucide/vue'
 import IslandArt from './IslandArt.vue'
+import Island from './Island.vue'
 import Preferences from './Preferences.vue'
 import { clock, display, remaining, summarize } from './model'
 import { strings } from './strings'
@@ -23,7 +24,17 @@ const iconsByName = ref(new Map<string,string>())
 const now = ref(new Date())
 const compact = ref(false)
 const editing = ref(false)
+const tabs = [
+  {id:'island',zh:'我的岛',en:'Island',icon:TreePalm},
+  {id:'stats',zh:'统计',en:'Usage',icon:ChartNoAxesColumn},
+  {id:'card',zh:'明信片',en:'Postcard',icon:Mail}
+] as const
+const view = ref<typeof tabs[number]['id']>('island')
 const period = ref<Period>('day')
+const requested = computed(()=>compact.value ? 'live' : view.value==='stats' ? period.value : 'island')
+const loaded = ref('')
+const localDay = computed(()=>now.value.toDateString())
+const currentKey = computed(()=>`${localDay.value}:${requested.value}`)
 const filter = ref<Category | 'all'>('all')
 const busy = ref(false)
 const failure = ref('')
@@ -59,9 +70,11 @@ async function refresh() {
   const id = ++request
   if (!api) { failure.value = text.value.disconnected; return }
   try {
-    const result = await api.Snapshot(compact.value ? 'live' : period.value)
+    const key = currentKey.value
+    const result = await api.Snapshot(requested.value)
     if (id !== request) return
     data.value = result
+    loaded.value = key
     failure.value = ''
     const name = result.current.name
     if (name && !iconsByName.value.has(name)) {
@@ -114,6 +127,12 @@ function choose(p: Period) {
   period.value = p
   refresh()
 }
+function openView(id: typeof view.value) {
+  if (view.value===id || busy.value) return
+  view.value=id
+  operationError.value=''
+  refresh()
+}
 function classify(name: string, event: Event) {
   const settings = data.value!.settings
   const cat = (event.target as HTMLSelectElement).value as Choice
@@ -151,6 +170,7 @@ onMounted(() => {
   if (window.runtime) {
     const on = window.runtime.EventsOn
     subscriptions.push(on('refresh', refresh), on('restore', () => {
+      now.value = new Date()
       hidden.value = false
       layout(false)
     }), on('hidden', () => { hidden.value = true }))
@@ -159,7 +179,7 @@ onMounted(() => {
   timer = window.setInterval(() => {
     if (hidden.value) return
     now.value = new Date()
-    if (!busy.value && (data.value?.running || !data.value?.tray || failure.value || now.value.getSeconds() === 0)) refresh()
+    if (!busy.value && (loaded.value!==currentKey.value || data.value?.running || !data.value?.tray || failure.value || now.value.getSeconds() === 0)) refresh()
   }, 1000)
   window.addEventListener('resize', fit)
   window.screen.orientation?.addEventListener('change', fit)
@@ -208,6 +228,14 @@ onUnmounted(() => {
     <template v-if="data">
       <Preferences v-if="editing" :initial="data.settings" :api="api!" :busy="busy" @save="save" @clear="clearData" />
       <template v-else>
+        <nav class="views" :aria-label="language==='zh'?'主视图':'Views'">
+          <button v-for="tab in tabs" :key="tab.id" :aria-pressed="view===tab.id" :disabled="busy" @click="openView(tab.id)">
+            <component :is="tab.icon" :size="15"/>{{ tab[language] }}
+          </button>
+        </nav>
+        <div v-if="loaded!==currentKey" class="empty">{{ text.connecting }}</div>
+        <Island v-else-if="view!=='stats'" :data="data" :now="now" :api="api!" :hidden="hidden" :postcard="view==='card'"/>
+        <template v-else>
         <div class="range">
           <nav :aria-label="text.range">
             <button v-for="(label,id) in text.periods" :key="id" :aria-pressed="period===id" @click="choose(id)">{{ label }}</button>
@@ -268,6 +296,7 @@ onUnmounted(() => {
             </li>
           </ul>
         </section>
+        </template>
         <footer>
           <div class="footnote">
             <strong class="truncate"><i :class="{live:data.running}" />{{ status }}</strong>

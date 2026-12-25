@@ -30,6 +30,7 @@ export interface Desktop {
   Startup(): Promise<boolean>
   SetStartup(enable: boolean): Promise<void>
   Export(period: Period): Promise<boolean>
+  SavePostcard(png:string): Promise<boolean>
   SetRunning(on: boolean): Promise<void>
   Layout(compact: boolean, top: boolean): Promise<void>
   Save(settings: Settings): Promise<void>

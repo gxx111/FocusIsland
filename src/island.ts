@@ -20,18 +20,23 @@ export function growth(t:Totals) {
   while (level < 50 && xp >= threshold(level+1)) level++
   const remaining = level === 50 ? 0 : threshold(level+1) - xp
   const fraction = level === 50 ? 1 : 1 - remaining / (5 * level)
+  const landmarks = [
+    { target:3, zh:'小屋落成', en:'Home sweet home' },
+    { target:5, zh:'码头开放', en:'Harbor master' },
+    { target:10, zh:'灯塔守望者', en:'Keeper of light' },
+    { target:20, zh:'扬帆出海', en:'Sea voyager' },
+    { target:50, zh:'群岛之主', en:'Archipelago' }
+  ].map(b=>({...b,value:level}))
+  const upcoming = landmarks.find(b=>b.target>level)
+  const next = upcoming && {...upcoming, minutes:threshold(upcoming.target)-xp}
   const badges = [
     { value:xp, target:1, zh:'初次登岛', en:'Landfall' },
     { value:sun, target:1, zh:'第一缕阳光', en:'First light' },
     { value:joy, target:1, zh:'浪花收藏家', en:'Wave collector' },
-    { value:level, target:3, zh:'小屋落成', en:'Home sweet home' },
     { value:Math.min(sun,joy), target:3, zh:'张弛有度', en:'In balance' },
-    { value:level, target:5, zh:'码头开放', en:'Harbor master' },
-    { value:level, target:10, zh:'灯塔守望者', en:'Keeper of light' },
-    { value:level, target:20, zh:'扬帆出海', en:'Sea voyager' },
-    { value:level, target:50, zh:'群岛之主', en:'Archipelago' }
+    ...landmarks
   ].map(b => ({...b, unlocked:b.value>=b.target}))
-  return {sun,joy,xp,level,fraction,remaining,badges}
+  return {sun,joy,xp,level,fraction,remaining,badges,next}
 }
 
 export function persona(t:Totals) {

@@ -8,10 +8,14 @@ test('island thresholds, balance and maximum level', () => {
   assert.equal(at(299).level,1)
   assert.equal(at(300).level,2)
   assert.equal(at(300).fraction,0)
+  assert.equal(at(300).next.minutes,10)
+  assert.equal(at(899).next.target,3)
+  assert.equal(at(900).next.target,5)
   assert.equal(at(0,0,900).level,3)
   assert.equal(at(900,900).badges.filter(b=>b.unlocked).length,5)
   assert.equal(at(999999).level,50)
   assert.equal(at(999999).fraction,1)
+  assert.equal(at(999999).next,undefined)
 })
 
 test('day phases and honest daily personas', () => {

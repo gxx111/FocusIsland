@@ -13,7 +13,7 @@ const zh = {
   startup:'登录 Windows 时启动', unavailable:'启动项不可用', ignored:'忽略的应用', none:'暂无',
   restore:'恢复默认分类', privacy:'应用用时与时薪仅保存在这台电脑上。', clear:'清空使用记录',
   save:'保存设置', question:'清空全部使用记录？', cancel:'取消', confirm:'确认清空',
-  warning:'计时将暂停，所有日期的记录都会被删除且无法恢复。已保存的设置将保留。',
+  warning:'计时将暂停，所有日期的记录都会被永久删除，岛屿等级和徽章也会重置。已保存的设置将保留。',
   failed:'操作失败，请重试', startupFailed:'偏好已保存，但无法更改登录启动项。'
 }
 
@@ -32,7 +32,7 @@ const en: typeof zh = {
   startup:'Launch at Windows sign-in', unavailable:'Startup unavailable', ignored:'Ignored apps', none:'None',
   restore:'Reset category', privacy:'Usage and hourly rate stay on this device.', clear:'Clear usage history',
   save:'Save settings', question:'Clear all history?', cancel:'Cancel', confirm:'Clear',
-  warning:'Tracking will pause. All days will be permanently deleted. Saved preferences will be kept.',
+  warning:'Tracking will pause. All usage will be permanently deleted, resetting your island level and badges. Saved preferences will be kept.',
   failed:'Action failed. Please try again.', startupFailed:'Preferences saved. Could not update Windows startup.'
 }
 

@@ -37,6 +37,14 @@ function submit() {
         <small v-if="unavailable">{{ text.unavailable }}</small>
         <input v-else type="checkbox" role="switch" v-model="startup" :disabled="original===undefined" />
       </label>
+      <label>{{ draft.language==='zh'?'岛屿光照':'Island light' }}
+        <select v-model="draft.sky">
+          <option v-for="(name,id) in (draft.language==='zh' ? {auto:'跟随时间',dawn:'清晨',day:'晴昼',dusk:'落日',night:'星夜'} : {auto:'Local time',dawn:'Dawn',day:'Day',dusk:'Dusk',night:'Night'})" :key="id" :value="id">{{ name }}</option>
+        </select>
+      </label>
+      <label>{{ draft.language==='zh'?'安静模式':'Reduce motion' }}
+        <input type="checkbox" role="switch" v-model="draft.quiet"/>
+      </label>
       <h2>{{ text.ignored }}</h2>
       <small v-if="!ignored.length">{{ text.none }}</small>
       <div v-for="name in ignored" :key="name" class="restore">

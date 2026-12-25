@@ -9,14 +9,20 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   t.after(() => server.httpServer.close())
   const browser = await chromium.launch({ channel: 'msedge', headless: true })
   t.after(() => browser.close())
-  const page = await browser.newPage({ viewport: { width: 430, height: 584 } })
+  const page = await browser.newPage({ viewport: { width: 430, height: 584 }, reducedMotion:'no-preference' })
   page.setDefaultTimeout(4000)
   const errors = []
   page.on('pageerror', err => errors.push(err.message))
   await mkdir('build/screens', { recursive: true })
   await page.addInitScript(() => {
+    window.cardText = []
+    const drawText = CanvasRenderingContext2D.prototype.fillText
+    CanvasRenderingContext2D.prototype.fillText = function (...args) {
+      if (this.canvas.width === 864) window.cardText.push(args[0])
+      return drawText.apply(this,args)
+    }
     let rows = []
-    let settings = { language:'zh', idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
+    let settings = { language:'zh', sky:'day', quiet:false, idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
     let running = false
     window.handlers = {}
     window.runtime = { EventsOn(name, fn) {
@@ -26,6 +32,7 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
     window.startup = false
     window.writes = 0
     window.go = { main: { App: {
+      async SavePostcard(image) { window.postcard = image; return true },
       async Startup() { return window.startup },
       async SetStartup(on) {
         window.writes++
@@ -41,7 +48,10 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
           ...r, category: settings.categories[r.name] ?? r.category,
           seconds: r.seconds * (period === 'month' ? 22 : period === 'week' ? 5 : 1)
         })).filter(r => r.category !== 'ignore')
+        const lifetime = {focus:0,break:0,other:0}
+        visible.forEach(row => { lifetime[row.category]+=row.seconds })
         return { settings: structuredClone(settings), tray:true, running, rows: period==='live' ? [] : visible,
+          lifetime: period==='island' ? lifetime : undefined,
           state: running ? 'active' : 'paused', warning: false,
           current: running ? rows[0] : { name:'', category:'other', seconds:0 } }
       },
@@ -71,10 +81,21 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   }
   await page.goto(server.resolvedUrls.local[0])
   await button('开始记录').waitFor()
-  assert.ok(await button('导出本周期全部分类 CSV').isDisabled())
+  await page.getByText('还需活跃 15 分钟').waitFor()
   await capture('initial')
-  assert.ok(await page.locator('canvas').evaluate(c =>
-    c.getContext('2d').getImageData(0,0,72,32).data.filter((v,i) => i%4===3 && v>0).length > 200))
+  const island = page.locator('.land canvas')
+  const frame = await island.evaluate(c=>c.toDataURL())
+  await page.waitForFunction(f=>document.querySelector('.land canvas').toDataURL()!==f,frame)
+  assert.ok(await island.evaluate(c => new Set(new Uint32Array(c.getContext('2d').getImageData(0,0,216,108).data.buffer)).size>90))
+  await button('摸摸小满').click()
+  await page.getByText(/回赠一颗小贝壳/).waitFor()
+  await button('小雨').click()
+  assert.equal(await button('小雨').getAttribute('aria-pressed'),'true')
+  await button('明信片').click()
+  assert.ok(await button('保存明信片').isDisabled())
+  await button('统计').click()
+  assert.ok(await button('导出本周期全部分类 CSV').isDisabled())
+  await button('我的岛').click()
   await button('开始记录').click()
   await page.waitForFunction(() => window.small)
   await page.waitForFunction(() => window.lastPeriod === 'live')
@@ -83,6 +104,18 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await button('展开专注岛').click()
   await page.setViewportSize({width:430,height:584})
   await button('暂停记录').click()
+  await button('岛屿徽章').click()
+  await page.getByText('小屋落成').waitFor()
+  await capture('badges')
+  await button('返回小岛').click()
+  await capture('grown')
+  await button('明信片').click()
+  await button('保存明信片').click()
+  await page.getByText('已保存',{exact:true}).waitFor()
+  assert.ok(await page.evaluate(()=>window.postcard.startsWith('iVBORw0KGgo')))
+  assert.deepEqual(await page.locator('.print').evaluate(c=>[c.width,c.height]),[864,864])
+  await capture('postcard')
+  await button('统计').click()
   await button('本月').click()
   await page.getByText('83:04:50', {exact:true}).waitFor()
   await button('导出本周期全部分类 CSV').click()
@@ -106,6 +139,11 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await button('保存设置').click()
   await page.getByText('摸鱼 ¥25.00').waitFor()
   await capture('daily')
+  await button('明信片').click()
+  await page.waitForFunction(()=>window.cardText.includes('03:16:20'))
+  assert.doesNotMatch(await page.evaluate(()=>window.cardText.join(' ')),/antigravity|chrome|bilibili|codex|very-long|¥|25\.00|50\.00/i)
+  await button('统计').click()
+  await page.getByText('5 个应用').waitFor()
   await page.setViewportSize({width:375,height:584})
   await capture('narrow')
   await page.getByLabel('Chrome 分类').selectOption('ignore')
@@ -116,7 +154,9 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await page.getByText('5 个应用').waitFor()
   assert.equal(await page.evaluate(() => window.writes),0)
   await button('偏好设置').click()
-  await page.getByRole('switch').check()
+  await page.getByRole('switch',{name:'登录 Windows 时启动'}).check()
+  await page.getByLabel('岛屿光照').selectOption('night')
+  await page.getByRole('switch',{name:'安静模式'}).check()
   await page.getByLabel('界面语言').selectOption('en')
   await capture('preferences-en')
   await button('Save settings').click()
@@ -124,8 +164,29 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   assert.equal(await page.evaluate(() => window.startup),true)
   await page.setViewportSize({width:375,height:490})
   await capture('english')
+  await button('Island').click()
+  await island.waitFor()
+  await capture('night')
+  const still = await island.evaluate(c=>c.toDataURL())
+  await page.waitForTimeout(550)
+  assert.equal(await island.evaluate(c=>c.toDataURL()),still)
+  await button('Rain').click()
+  assert.notEqual(await island.evaluate(c=>c.toDataURL()),still)
+  await button('Rain').click()
+  assert.equal(await island.evaluate(c=>c.toDataURL()),still)
+  const skies = new Set([still])
+  for (const phase of ['day','dawn','dusk']) {
+    await button('Preferences').click()
+    await page.getByLabel('Island light').selectOption(phase)
+    await button('Save settings').click()
+    await island.waitFor()
+    await capture(phase)
+    skies.add(await island.evaluate(c=>c.toDataURL()))
+  }
+  assert.equal(skies.size,4)
+  await button('Usage').click()
   await button('Preferences').click()
-  await page.getByRole('switch').uncheck()
+  await page.getByRole('switch',{name:'Launch at Windows sign-in'}).uncheck()
   await page.evaluate(() => { window.denied = true })
   await button('Save settings').click()
   await page.getByRole('alert').getByText(/Could not update/).waitFor()
@@ -141,5 +202,8 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await button('清空使用记录').click()
   await button('确认清空').click()
   await page.getByText('还没有应用记录').waitFor()
+  await button('我的岛').click()
+  await page.getByText('Lv.1',{exact:false}).waitFor()
+  assert.equal(await button('岛屿徽章').innerText(),'0/9')
   assert.deepEqual(errors,[])
 })
