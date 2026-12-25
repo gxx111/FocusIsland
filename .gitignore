@@ -1,0 +1,12 @@
+/node_modules/
+/dist/
+/build/
+*.exe
+*.syso
+*.db*
+*.sqlite*
+*.log
+.env*
+*.tsbuildinfo
+.vscode/
+.idea/

@@ -1,0 +1,71 @@
+export type Category = 'focus' | 'break' | 'other'
+export type Period = 'day' | 'week' | 'month'
+export type Choice = Category | 'ignore'
+export type Settings = {
+  idleMinutes: number
+  hourly: number
+  leave: string
+  categories: Record<string, Choice>
+}
+export type Usage = { name: string; category: Category; seconds: number }
+export type Snapshot = {
+  settings: Settings
+  running: boolean
+  warning: boolean
+  rows: Usage[]
+  current: Usage
+  state: 'paused' | 'active' | 'idle' | 'ignored' | 'waiting'
+}
+
+export interface Desktop {
+  Icon(name:string): Promise<string>
+  Snapshot(period: Period): Promise<Snapshot>
+  SetRunning(on: boolean): Promise<void>
+  Layout(compact: boolean, top: boolean): Promise<void>
+  Save(settings: Settings): Promise<void>
+  Clear(): Promise<void>
+  Quit(): Promise<void>
+}
+
+export const periods = { day: '今日', week: '本周', month: '本月' }
+export const categories: Category[] = ['focus', 'break', 'other']
+export const labels = { focus: '专注', break: '摸鱼', other: '其他', ignore: '忽略' }
+const names = new Map(Object.entries({
+  code: 'VS Code', antigravity: 'Antigravity', chatgpt: 'ChatGPT', codex: 'Codex',
+  chrome: 'Chrome', msedge: 'Edge', weixin: '微信', wechat: '微信', explorer: '文件资源管理器',
+  pycharm64: 'PyCharm', windowsterminal: 'Windows Terminal', idea64: 'IntelliJ IDEA',
+  notepad: '记事本', bilibili: '哔哩哔哩', douyin: '抖音', winword: 'Word', wps: 'WPS'
+}))
+
+export function display(name: string) {
+  return names.get(name) ?? name.slice(0, 1).toUpperCase() + name.slice(1)
+}
+
+export function clock(seconds: number) {
+  return [seconds / 3600, seconds / 60 % 60, seconds % 60]
+    .map(v => Math.floor(v).toString().padStart(2, '0')).join(':')
+}
+
+export function remaining(now: Date, leave: string) {
+  const [hour, minute] = leave.split(':').map(Number)
+  const end = new Date(now)
+  end.setHours(hour, minute, 0, 0)
+  return Math.max(0, Math.ceil((end.valueOf() - now.valueOf()) / 1000))
+}
+
+export function summarize(rows: Usage[]) {
+  const amounts = { focus: 0, break: 0, other: 0 }
+  let total = 0
+  for (const row of rows) {
+    amounts[row.category] += row.seconds
+    total += row.seconds
+  }
+  let offset = 0
+  const segments = categories.map(id => {
+    const fraction = total ? amounts[id] / total : 0
+    const segment = { id, seconds: amounts[id], fraction, offset }
+    offset += fraction
+    return segment
+  })
+  return { total, segments, amounts }
+}

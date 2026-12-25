@@ -1,0 +1,25 @@
+{
+  "name": "focus-island",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vue-tsc --noEmit && vite build",
+    "test": "powershell.exe -NoProfile -File scripts/test.ps1",
+    "verify": "npm run build && npm test && go vet -p 1 -trimpath -tags desktop,production ./...",
+    "test:ui": "node --test tests/window.test.mjs",
+    "package": "powershell.exe -NoProfile -File scripts/package.ps1",
+    "debug": "powershell.exe -NoProfile -File scripts/package.ps1 -DebugBuild"
+  },
+  "dependencies": {
+    "@lucide/vue": "^1.96.0",
+    "vue": "^3.5.26"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.3",
+    "playwright-core": "1.58.2",
+    "typescript": "~5.9.3",
+    "vite": "^7.3.1",
+    "vue-tsc": "^3.2.2"
+  }
+}
