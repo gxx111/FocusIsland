@@ -51,7 +51,7 @@ nav [aria-pressed=true] { background:#3a4041; color:white; font-weight:600 }
 .ring time { font-size:19px; font-weight:600 }
 .ring span { color:var(--muted); font-size:11px }
 .legend { flex:1; min-width:0 }
-.legend div { font-size:13px; display:grid; align-items:center; grid-template-columns:18px 1fr 68px 36px; gap:5px; height:38px }
+.legend div { font-size:13px; display:grid; align-items:center; grid-template-columns:18px 1fr 70px 36px; gap:5px; height:38px }
 .legend div+div { border-top:1px solid var(--edge) }
 .legend time,.legend small,li time { text-align:right }
 .legend time { font-size:14px }
@@ -93,12 +93,20 @@ footer { min-height:76px; border-top:1px solid var(--edge); gap:10px }
   .panel { padding-inline:14px }
   .summary { gap:12px }
   .ring time { font-size:16px }
-  .legend div { grid-template-columns:16px 1fr 64px 33px; gap:3px }
+  .legend div { grid-template-columns:16px 1fr 70px 33px; gap:3px }
+  .brand { font-size:16px; gap:5px }
+  header { gap:0 }
 }
 @media (max-height:515px) {
   .panel { overflow:auto }
   .ranking { min-height:148px }
-  .preferences { min-height:325px }
+  .summary { padding:4px 0 8px }
+  .ring { width:104px }
+  .ring time { font-size:15px }
+  .legend div { height:32px }
+  header,footer { min-height:52px }
+  .heading { min-height:38px }
+  .panel:has(form) { overflow:hidden }
 }
 @media (prefers-reduced-motion:reduce) {
   *,*::before,*::after { animation:none!important; transition:none!important }

@@ -61,16 +61,31 @@ func windowApp(h windows.HWND) (string, string) {
 	return name, "active"
 }
 
-// Resize and reposition in the same physical coordinate system, even on scaled displays.
-func (a *App) Layout(compact, top bool) {
-	class, _ := windows.UTF16PtrFromString("FocusIslandWindow")
+func enablePerMonitorDPI() {
+	set := user.NewProc("SetProcessDpiAwarenessContext")
+	if set.Find() == nil {
+		set.Call(^uintptr(3)) // DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2
+	}
+}
+
+func (a *App) windowHandle() uintptr {
+	class, _ := windows.UTF16PtrFromString(a.windowClass)
 	h, _, _ := findWindow.Call(uintptr(unsafe.Pointer(class)), 0)
 	if h == 0 {
-		return
+		return 0
 	}
 	var pid uint32
 	windows.GetWindowThreadProcessId(windows.HWND(h), &pid)
 	if pid != windows.GetCurrentProcessId() {
+		return 0
+	}
+	return h
+}
+
+// Resize and reposition in the same physical coordinate system, even on scaled displays.
+func (a *App) Layout(compact, top bool) {
+	h := a.windowHandle()
+	if h == 0 {
 		return
 	}
 	var info struct {
@@ -93,21 +108,27 @@ func (a *App) Layout(compact, top bool) {
 			dpi = d
 		}
 	}
-	scale := func(n int32) int32 { return (n*int32(dpi) + 48) / 96 }
+	next := fitWindow(info.Work, bounds, int32(dpi), compact, top)
+	if next != bounds {
+		const noActivateNoZOrder = 0x0014
+		setPosition.Call(h, 0, uintptr(next.Left), uintptr(next.Top), uintptr(next.Right-next.Left), uintptr(next.Bottom-next.Top), noActivateNoZOrder)
+	}
+}
+
+func fitWindow(r, bounds windows.Rect, dpi int32, compact, top bool) windows.Rect {
+	scale := func(n int32) int32 { return (n*dpi + 48) / 96 }
 	w, hgt := scale(430), scale(584)
 	if compact {
 		w, hgt = scale(364), scale(56)
 	}
-	r := info.Work
 	w = min(w, r.Right-r.Left)
 	hgt = min(hgt, r.Bottom-r.Top)
-	x, y := (bounds.Left+bounds.Right-w)/2, bounds.Top
+	x, y := bounds.Left+(bounds.Right-bounds.Left-w)/2, bounds.Top
 	if top {
-		x = (r.Left + r.Right - w) / 2
+		x = r.Left + (r.Right-r.Left-w)/2
 		y = r.Top + scale(10)
 	}
 	x = max(r.Left, min(x, r.Right-w))
 	y = max(r.Top, min(y, r.Bottom-hgt))
-	const noActivateNoZOrder = 0x0014
-	setPosition.Call(h, 0, uintptr(x), uintptr(y), uintptr(w), uintptr(hgt), noActivateNoZOrder)
+	return windows.Rect{Left: x, Top: y, Right: x + w, Bottom: y + hgt}
 }

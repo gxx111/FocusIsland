@@ -14,6 +14,7 @@ import (
 var errStorage = errors.New("无法读写本地数据库，请检查磁盘空间和目录权限")
 
 type Settings struct {
+	Language    string            `json:"language"`
 	IdleMinutes int               `json:"idleMinutes"`
 	Hourly      float64           `json:"hourly"`
 	Leave       string            `json:"leave"`
@@ -27,6 +28,7 @@ type Usage struct {
 }
 
 type Snapshot struct {
+	Tray     bool     `json:"tray"`
 	Settings Settings `json:"settings"`
 	Rows     []Usage  `json:"rows"`
 	State    string   `json:"state"`
@@ -64,7 +66,7 @@ func openTracker(path string) (*tracker, error) {
 		return nil, err
 	}
 	t := &tracker{db: db, state: "paused", pending: map[key]int{},
-		settings: Settings{IdleMinutes: 5, Leave: "18:00", Categories: map[string]string{}}}
+		settings: Settings{Language: "zh", IdleMinutes: 5, Leave: "18:00", Categories: map[string]string{}}}
 	var raw string
 	err = db.QueryRow("SELECT value FROM preferences WHERE id=1").Scan(&raw)
 	if err == nil {
@@ -91,6 +93,9 @@ func (s Settings) category(name string) string {
 }
 
 func (t *tracker) save(s Settings) error {
+	if s.Language != "zh" && s.Language != "en" {
+		return errors.New("无效的语言设置")
+	}
 	_, err := time.Parse("15:04", s.Leave)
 	if err != nil || len(s.Leave) != 5 || s.IdleMinutes < 1 || s.IdleMinutes > 60 || s.Hourly < 0 || s.Hourly > 100000 || s.Categories == nil {
 		return errors.New("请检查空闲时间、时薪或下班时间")
@@ -178,9 +183,7 @@ func (t *tracker) flush() error {
 	return nil
 }
 
-func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
-	result := Snapshot{Settings: t.settings, Running: t.running, State: t.state, Warning: t.writeErr != nil,
-		Current: Usage{t.current, t.settings.category(t.current), t.streak}, Rows: []Usage{}}
+func dateRange(now time.Time, period string) (string, string, error) {
 	start := now
 	switch period {
 	case "day":
@@ -189,9 +192,21 @@ func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
 	case "month":
 		start = now.AddDate(0, 0, 1-now.Day())
 	default:
-		return result, fmt.Errorf("无效周期: %s", period)
+		return "", "", fmt.Errorf("无效周期: %s", period)
 	}
-	from, to := start.Format(time.DateOnly), now.Format(time.DateOnly)
+	return start.Format(time.DateOnly), now.Format(time.DateOnly), nil
+}
+
+func (t *tracker) snapshot(now time.Time, period string) (Snapshot, error) {
+	result := Snapshot{Settings: t.settings, Running: t.running, State: t.state, Warning: t.writeErr != nil,
+		Current: Usage{t.current, t.settings.category(t.current), t.streak}, Rows: []Usage{}}
+	if period == "live" {
+		return result, nil
+	}
+	from, to, err := dateRange(now, period)
+	if err != nil {
+		return result, err
+	}
 	rows, err := t.db.Query("SELECT name,SUM(seconds) FROM usage WHERE day BETWEEN ? AND ? GROUP BY name", from, to)
 	if err != nil {
 		return result, errStorage

@@ -16,16 +16,32 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await mkdir('build/screens', { recursive: true })
   await page.addInitScript(() => {
     let rows = []
-    let settings = { idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
+    let settings = { language:'zh', idleMinutes: 5, hourly: 0, leave: '18:00', categories: {} }
     let running = false
+    window.handlers = {}
+    window.runtime = { EventsOn(name, fn) {
+      window.handlers[name] = fn
+      return () => delete window.handlers[name]
+    } }
+    window.startup = false
+    window.writes = 0
     window.go = { main: { App: {
+      async Startup() { return window.startup },
+      async SetStartup(on) {
+        window.writes++
+        if (window.denied) throw new Error('denied')
+        window.startup = on
+      },
+      async HideToTray() { window.handlers.hidden(); window.hiddenToTray = true },
+      async Export(period) { window.exported = period; return !window.cancelExport },
       async Icon() { return '' },
       async Snapshot(period) {
+        window.lastPeriod = period
         const visible = rows.map(r => ({
           ...r, category: settings.categories[r.name] ?? r.category,
           seconds: r.seconds * (period === 'month' ? 22 : period === 'week' ? 5 : 1)
         })).filter(r => r.category !== 'ignore')
-        return { settings: structuredClone(settings), running, rows: visible,
+        return { settings: structuredClone(settings), tray:true, running, rows: period==='live' ? [] : visible,
           state: running ? 'active' : 'paused', warning: false,
           current: running ? rows[0] : { name:'', category:'other', seconds:0 } }
       },
@@ -55,11 +71,13 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   }
   await page.goto(server.resolvedUrls.local[0])
   await button('开始记录').waitFor()
+  assert.ok(await button('导出本周期全部分类 CSV').isDisabled())
   await capture('initial')
   assert.ok(await page.locator('canvas').evaluate(c =>
     c.getContext('2d').getImageData(0,0,72,32).data.filter((v,i) => i%4===3 && v>0).length > 200))
   await button('开始记录').click()
   await page.waitForFunction(() => window.small)
+  await page.waitForFunction(() => window.lastPeriod === 'live')
   await page.setViewportSize({width:364,height:56})
   await capture('compact')
   await button('展开专注岛').click()
@@ -67,6 +85,15 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await button('暂停记录').click()
   await button('本月').click()
   await page.getByText('83:04:50', {exact:true}).waitFor()
+  await button('导出本周期全部分类 CSV').click()
+  await page.getByText('CSV 已保存').waitFor()
+  assert.equal(await page.evaluate(() => window.exported),'month')
+  await page.evaluate(() => { window.cancelExport = true })
+  await button('导出本周期全部分类 CSV').click()
+  await page.getByText('CSV 已保存').waitFor({state:'hidden'})
+  await button('隐藏到托盘').click()
+  await page.waitForFunction(() => window.hiddenToTray)
+  await page.evaluate(() => window.handlers.restore())
   await button('今日').click()
   await page.getByLabel('Chrome 分类').selectOption('focus')
   await page.getByText('03:16:20', {exact:true}).waitFor()
@@ -87,6 +114,27 @@ test('desktop window: first run, recording, filters, settings, clearing', async 
   await button('恢复默认分类').click()
   await button('保存设置').click()
   await page.getByText('5 个应用').waitFor()
+  assert.equal(await page.evaluate(() => window.writes),0)
+  await button('偏好设置').click()
+  await page.getByRole('switch').check()
+  await page.getByLabel('界面语言').selectOption('en')
+  await capture('preferences-en')
+  await button('Save settings').click()
+  await button('Preferences').waitFor()
+  assert.equal(await page.evaluate(() => window.startup),true)
+  await page.setViewportSize({width:375,height:490})
+  await capture('english')
+  await button('Preferences').click()
+  await page.getByRole('switch').uncheck()
+  await page.evaluate(() => { window.denied = true })
+  await button('Save settings').click()
+  await page.getByRole('alert').getByText(/Could not update/).waitFor()
+  assert.equal(await page.evaluate(() => window.startup),true)
+  await page.evaluate(() => { window.denied = false })
+  await page.getByLabel('Language').selectOption('zh')
+  await button('保存设置').click()
+  await button('偏好设置').waitFor()
+  assert.equal(await page.evaluate(() => window.startup),false)
   await button('偏好设置').click()
   await button('清空使用记录').click()
   await button('取消').click()

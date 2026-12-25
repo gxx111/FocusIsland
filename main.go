@@ -20,14 +20,18 @@ import (
 var assets embed.FS
 
 type App struct {
-	mu    sync.Mutex
-	ctx   context.Context
-	store *tracker
-	done  chan struct{}
-	icons map[string]string
+	mu          sync.Mutex
+	ctx         context.Context
+	store       *tracker
+	done        chan struct{}
+	icons       map[string]string
+	tray        *trayMenu
+	windowClass string
+	trayOnce    sync.Once
 }
 
 func main() {
+	enablePerMonitorDPI()
 	base := os.Getenv("LOCALAPPDATA")
 	if base == "" {
 		log.Fatal("LOCALAPPDATA is unavailable")
@@ -36,17 +40,31 @@ func main() {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		log.Fatal(err)
 	}
-	app := &App{done: make(chan struct{}), icons: make(map[string]string)}
-	err := wails.Run(&options.App{
+	_, opts := desktopOptions(dir, "FocusIslandWindow")
+	if err := wails.Run(opts); err != nil {
+		log.Print(err)
+	}
+}
+
+func desktopOptions(dir, class string) (*App, *options.App) {
+	app := &App{done: make(chan struct{}), icons: make(map[string]string), windowClass: class}
+	return app, &options.App{
 		Title: "FocusIsland", Width: 430, Height: 584, DisableResize: true,
 		Frameless: true, AlwaysOnTop: true, BackgroundColour: options.NewRGBA(0, 0, 0, 0),
 		AssetServer: &assetserver.Options{Assets: assets},
 		Windows: &windows.Options{WebviewIsTransparent: true, WindowIsTranslucent: true,
 			DisableFramelessWindowDecorations: true, DisablePinchZoom: true,
-			WebviewUserDataPath: filepath.Join(dir, "webview"), WindowClassName: "FocusIslandWindow"},
-		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "6f7854ef-102e-4945-a62b-94587c853ed7"},
-		Bind:               []interface{}{app},
+			WebviewUserDataPath: filepath.Join(dir, "webview"), WindowClassName: class},
+		SingleInstanceLock: &options.SingleInstanceLock{UniqueId: "6f7854ef-102e-4945-a62b-94587c853ed7",
+			OnSecondInstanceLaunch: func(options.SecondInstanceData) { go app.show() }},
+		Bind: []interface{}{app},
+		OnDomReady: func(ctx context.Context) {
+			app.Layout(false, false)
+			app.trayOnce.Do(func() { go app.runTray() })
+		},
 		OnStartup: func(ctx context.Context) {
+			app.mu.Lock()
+			defer app.mu.Unlock()
 			app.ctx = ctx
 			var err error
 			app.store, err = openTracker(filepath.Join(dir, "activity.db"))
@@ -63,10 +81,10 @@ func main() {
 			if app.store != nil {
 				app.store.close()
 			}
+			if app.tray != nil {
+				app.tray.stop()
+			}
 		},
-	})
-	if err != nil {
-		log.Print(err)
 	}
 }
 
@@ -79,6 +97,12 @@ func (a *App) sample() {
 			return
 		case <-ticker.C:
 			a.mu.Lock()
+			select {
+			case <-a.done:
+				a.mu.Unlock()
+				return
+			default:
+			}
 			t := a.store
 			if t.running {
 				app, state := foreground(t.settings.IdleMinutes)
@@ -112,16 +136,24 @@ func (a *App) Snapshot(period string) (Snapshot, error) {
 	if a.store == nil {
 		return Snapshot{}, errStorage
 	}
-	return a.store.snapshot(time.Now(), period)
+	s, err := a.store.snapshot(time.Now(), period)
+	s.Tray = a.tray != nil
+	return s, err
 }
 
 func (a *App) SetRunning(on bool) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.setRunningLocked(on)
+}
+
+func (a *App) setRunningLocked(on bool) error {
 	if a.store == nil {
 		return errStorage
 	}
-	return a.store.setRunning(on, time.Now())
+	err := a.store.setRunning(on, time.Now())
+	a.refreshTray()
+	return err
 }
 
 func (a *App) Save(s Settings) error {
@@ -133,6 +165,7 @@ func (a *App) Save(s Settings) error {
 	if err := a.store.save(s); err != nil {
 		return err
 	}
+	a.refreshTray()
 	for name, category := range s.Categories {
 		if category == "ignore" {
 			delete(a.icons, name)
@@ -148,7 +181,9 @@ func (a *App) Clear() error {
 		return errStorage
 	}
 	clear(a.icons)
-	return a.store.clear()
+	err := a.store.clear()
+	a.refreshTray()
+	return err
 }
 
 func (a *App) Quit() { runtime.Quit(a.ctx) }
